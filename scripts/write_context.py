@@ -309,12 +309,19 @@ def main():
                          help="Allow services to go from non-empty to empty (confirm with the user first)")
     args = parser.parse_args()
 
-    raw = sys.stdin.read()
+    raw = sys.stdin.read().strip()
+    # The scanner's reply is the JSON object, then, when it merged a prior cache, one line naming
+    # what it carried over (agents/repo-context-scanner.md, Output). Parse the object and keep
+    # that line as a note (#368: a whole-input parse refused every refresh of an existing cache).
     try:
-        new = json.loads(raw)
+        new, end = json.JSONDecoder().raw_decode(raw)
     except json.JSONDecodeError as e:
         fail(f"stdin is not valid JSON ({e}) -- nothing written. This is exactly the failure mode "
              f"this script exists to catch before it reaches disk.")
+    trailer = raw[end:].strip()
+    if trailer[:1] in ("{", "[", "`"):
+        fail("stdin holds more after the context object than the scanner's one-line merge note "
+             "-- nothing written. Pass the JSON object alone, or followed by that line.")
 
     check_shape(new, "stdin")
     if not isinstance(new.get("services"), list):
@@ -355,6 +362,8 @@ def main():
     except OSError as e:
         fail(f"could not write {args.output}: {e}")
     print(f"OK: wrote {args.output} ({len(new.get('services', []))} service(s))")
+    if trailer:
+        print(f"NOTE: {trailer}")
 
 
 if __name__ == "__main__":

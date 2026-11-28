@@ -248,6 +248,10 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/write_context.py" \
 JSON
 ```
 
+Pass the reply as it came, including the `Merged prior cache: …` line the scanner adds after the
+JSON when it merged `priorContext`: the script writes the object and prints that line back as
+`NOTE:` (#368). Anything else after the object (a second object, a fenced block) is refused.
+
 The script re-derives, in code, the same checks this step used to ask the model to hold in its
 head while copying: it refuses (nonzero exit, nothing written) if the new JSON would empty a
 user-owned field the existing cache had non-empty, if `services` would go from non-empty to empty
