@@ -58,6 +58,25 @@ check "invalid JSON on stdin is refused, nothing written" \
   '! (echo "not json" | python3 "$SCRIPT" --output "$TMPD/out3.json") \
      && test ! -f "$TMPD/out3.json"'
 
+# --- the scanner's merge note (#368) ---
+# With priorContext the scanner replies with the JSON and then one line naming what it carried
+# over; the note line is taken from the scanner's own Output section, so the two cannot drift.
+NOTE_LINE="$(grep -o '`Merged prior cache:[^`]*' agents/repo-context-scanner.md | head -1 | tr -d '`')"
+check "the scanner's Output section still asks for the merge-note line this script accepts" \
+  '[ -n "$NOTE_LINE" ]'
+{ cat "$TMPD/good.json"; echo; echo "$NOTE_LINE"; } > "$TMPD/with-note.txt"
+check "a reply with the merge note after the JSON is written, and the note is printed, not stored" \
+  'out=$(python3 "$SCRIPT" --output "$TMPD/out-note.json" --plugin-root "$(pwd)" < "$TMPD/with-note.txt") \
+     && printf "%s" "$out" | grep -qF "NOTE: $NOTE_LINE" \
+     && python3 -c "import json; d=json.load(open(\"$TMPD/out-note.json\")); assert d[\"services\"][0][\"id\"]==\"svc1\"" \
+     && ! grep -q "Merged prior cache" "$TMPD/out-note.json"'
+check "a second JSON object after the first is refused, nothing written" \
+  '! ({ cat "$TMPD/good.json"; cat "$TMPD/good.json"; } | python3 "$SCRIPT" --output "$TMPD/out-two.json" 2>/dev/null) \
+     && test ! -f "$TMPD/out-two.json"'
+check "a fenced block after the JSON is refused, nothing written" \
+  '! ({ cat "$TMPD/good.json"; printf "\`\`\`json\n{}\n\`\`\`\n"; } | python3 "$SCRIPT" --output "$TMPD/out-fence.json" 2>/dev/null) \
+     && test ! -f "$TMPD/out-fence.json"'
+
 # --- scannedAt / pluginVersion real-value checks (#177, #202) ---
 MIDNIGHT="$(date -u +%Y-%m-%d)T00:00:00Z"
 make_json "$MIDNIGHT" "$REAL_VERSION" '[]' '[]' > "$TMPD/bad_time.json"
