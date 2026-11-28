@@ -176,7 +176,11 @@ fi
 
 # --- #225: the fingerprint hash must be shell-neutral (no sha256sum/cut, which don't exist on
 # Windows PowerShell), and both files must define it the SAME way ---
-PY_FINGERPRINT_CMD='git hash-object --stdin-paths | python3 -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])"'
+# #367: both run the hash through scripts/py.sh (the commands by ${CLAUDE_PLUGIN_ROOT}, the scanner
+# by the pyRunnerPath it is passed), so the runner differs in spelling and the algorithm must not.
+PY_FINGERPRINT_ALGO='-c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])"'
+INIT_FINGERPRINT_CMD="git hash-object --stdin-paths | bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" $PY_FINGERPRINT_ALGO"
+SCANNER_FINGERPRINT_CMD="git hash-object --stdin-paths | bash \"<pyRunnerPath>\" $PY_FINGERPRINT_ALGO"
 
 if ! grep -qF "sha256sum | cut -c1-16" "$INIT" && ! grep -qF "sha256sum | cut -c1-16" "$SCANNER"; then
   echo "PASS: neither file defines the fingerprint via sha256sum/cut any more (#225)"; pass=$((pass+1))
@@ -184,10 +188,10 @@ else
   echo "FAIL: sha256sum | cut -c1-16 still appears somewhere — not shell-neutral (#225)"; fail=$((fail+1))
 fi
 
-if grep -qF "$PY_FINGERPRINT_CMD" "$INIT" && grep -qF "$PY_FINGERPRINT_CMD" "$SCANNER"; then
-  echo "PASS: otel-init and the scanner define the IDENTICAL python3 fingerprint command (#225)"; pass=$((pass+1))
+if grep -qF "$INIT_FINGERPRINT_CMD" "$INIT" && grep -qF "$SCANNER_FINGERPRINT_CMD" "$SCANNER"; then
+  echo "PASS: otel-init and the scanner define the IDENTICAL fingerprint, both run through scripts/py.sh (#225, #367)"; pass=$((pass+1))
 else
-  echo "FAIL: the python3 fingerprint command is missing or differs between the two files (#225)"; fail=$((fail+1))
+  echo "FAIL: the fingerprint command is missing, differs between the two files, or calls python3 directly (#225, #367)"; fail=$((fail+1))
 fi
 
 if grep -qF "do not exist on Windows PowerShell" "$INIT"; then
@@ -220,7 +224,7 @@ fi
 # Teeth: prove the python3 replacement is actually byte-identical to the old sha256sum|cut
 # pipeline it replaces, not just plausible-sounding prose.
 OLD_HASH="$(git hash-object .claude/CLAUDE.md AGENTS.md | sha256sum | cut -c1-16)"
-NEW_HASH="$(printf '.claude/CLAUDE.md\nAGENTS.md\n' | git hash-object --stdin-paths | python3 -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])")"
+NEW_HASH="$(printf '.claude/CLAUDE.md\nAGENTS.md\n' | git hash-object --stdin-paths | bash scripts/py.sh -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])")"
 if [ "$OLD_HASH" = "$NEW_HASH" ]; then
   echo "PASS: teeth: the python3 fingerprint command reproduces the exact same hash as sha256sum|cut did (#225)"; pass=$((pass+1))
 else

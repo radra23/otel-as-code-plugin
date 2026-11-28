@@ -51,7 +51,7 @@ costs minutes per command for nothing.
    ```
    EXCLUDE='(^|/)[^/]*[Tt]ests?\.(csproj|fsproj)$|(^|/)[Tt]ests?/'
    if [ -f .claude/otel-services.json ]; then
-     USER_EXCLUDE=$(python3 -c "import json,sys; d=json.load(open('.claude/otel-services.json')); print('|'.join(d.get('identityExclude',[])))")
+     USER_EXCLUDE=$(bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" -c "import json,sys; d=json.load(open('.claude/otel-services.json')); print('|'.join(d.get('identityExclude',[])))")
      [ -n "$USER_EXCLUDE" ] && EXCLUDE="$EXCLUDE|$USER_EXCLUDE"
    fi
    { git ls-files; git ls-files --others --exclude-standard; } \
@@ -89,12 +89,13 @@ costs minutes per command for nothing.
    `freshness.identityFingerprint`. **The definition is shell-neutral (#225): SHA-256 over the
    raw bytes `git hash-object` printed for the path list (one blob hash per line, in the SAME
    order the paths were given), truncated to the first 16 hex characters.** `sha256sum` and `cut`
-   are coreutils that do not exist on Windows PowerShell — compute the hash with `python3`
-   instead (every hook in this plugin already depends on `python3`), piping the SAME `git
-   hash-object` output into it rather than inventing a second, different fingerprint definition
-   per shell:
+   are coreutils that do not exist on Windows PowerShell — compute the hash with Python instead,
+   run through `scripts/py.sh`, which picks the interpreter that actually runs the way the hooks
+   do (#367: on Windows `python3` is often the Microsoft Store stub, which exits 49 while a working
+   `python` is installed), piping the SAME `git hash-object` output into it rather than inventing
+   a second, different fingerprint definition per shell:
    ```
-   git hash-object --stdin-paths | python3 -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])"
+   git hash-object --stdin-paths | bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])"
    ```
    (`--stdin-paths` reads the path list from stdin — feed it the sorted path list from step 1's
    pipeline directly, rather than passing hundreds of paths as argv, which has its own platform-
@@ -146,6 +147,8 @@ the high-cardinality list:
 - `contextSchemaPath`: `${CLAUDE_PLUGIN_ROOT}/scripts/context-schema.json` (an absolute path the
   subagent can `Read`: which fields it refreshes from disk and which it must carry over from
   `priorContext`, #257).
+- `pyRunnerPath`: `${CLAUDE_PLUGIN_ROOT}/scripts/py.sh` (an absolute path the subagent runs its
+  fingerprint through, so it gets the same working Python as this step, #367).
 
 **If a cache already existed, pass its full contents as `priorContext`.** The scanner merges it
 per the cache ownership contract in `agents/repo-context-scanner.md` — scanner-owned fields are
@@ -240,7 +243,7 @@ from Step 2; pipe it to the script on stdin rather than retyping it, since a han
 ~10 KB is exactly where a field gets silently dropped, reordered, or truncated:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/write_context.py" \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/write_context.py" \
   --output .claude/otel-context.json \
   --existing .claude/otel-context.json \
   --plugin-root "${CLAUDE_PLUGIN_ROOT}" <<'JSON'

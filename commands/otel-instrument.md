@@ -50,7 +50,7 @@ Check `.claude/otel-context.json`. Apply the freshness rule from `/otel-init` St
   `scripts/write_context.py` exactly as `/otel-init` Step 4 does (#211) — never by transcribing
   the JSON into a `Write` call. A refresh is a merge, never a replace (see
   `agents/repo-context-scanner.md`). Pass the same `scanTime` + `pluginVersion` + `semconvVersion`
-  + `semconvGuidancePath` + `contextSchemaPath` inputs `/otel-init` Step 2 does — the scanner has no clock, no way to
+  + `semconvGuidancePath` + `contextSchemaPath` + `pyRunnerPath` inputs `/otel-init` Step 2 does — the scanner has no clock, no way to
   read `plugin.json`, and no `Skill` tool, and cannot read the guidance, the time, or its own
   installed version itself.
 - Do NOT print the /otel-init success message; just run the scan silently.
@@ -221,7 +221,7 @@ untouched" and stay out of everything below):
   hand, #255). It replaces any earlier sentinel and stamps a 10-minute expiry, so a leftover from
   an aborted earlier run can never grant a standing overwrite authorization:
   ```
-  python3 "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" set "<path 1>" "<path 2>"
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" set "<path 1>" "<path 2>"
   ```
   A slash-command flag cannot set an env var for the hook process, so this file is how
   `--force` reaches the guard. List the GENERATED paths resolved in this step, exactly as found, and only those. Absolute
@@ -293,7 +293,7 @@ generated. Rewrite only `existingOtel` for that service; leave every other field
 user-owned field, untouched.
 
 If a `.claude/.otel-force` sentinel was created in Step 4, remove it now so the write-guard
-is restored for subsequent writes: `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" clear`.
+is restored for subsequent writes: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" clear`.
 
 ## Step 7: Verify the bootstrap actually loads and identity is correct
 
