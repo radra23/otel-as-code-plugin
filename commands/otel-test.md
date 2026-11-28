@@ -67,7 +67,7 @@ the service.
 **What exists to assert.** Run:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" list --root <repo root>
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" list --root <repo root>
 ```
 
 - Each id under the service's `rootDir` that is not `otel-tracer`, `otel-meter`, `metric-*` or
@@ -84,7 +84,7 @@ assert only from the list above, so that telemetry could stop coming out and the
 pass. Run:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" handwritten --root <repo root> --service-root <rootDir>
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" handwritten --root <repo root> --service-root <rootDir>
 ```
 
 Every line it prints goes in `notCovered`, as `<file>:<line> hand-written <meter|tracer> <name>`
@@ -154,7 +154,7 @@ this service, and the test then says in its header that it is not checked.
 Write the spec to a temporary file (not into the repo) and preview:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry_test.py" render --root <repo root> --spec <spec file> --dry-run
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/telemetry_test.py" render --root <repo root> --spec <spec file> --dry-run
 ```
 
 The spec's fields are documented at the top of that script. Show the user, in plain words, what

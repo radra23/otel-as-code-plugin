@@ -130,6 +130,8 @@ jobs:
 
       - name: Run write-context-helper contract (scripts/write_context.py takes over the cache write; #211)
         run: bash tests/hooks/write-context-helper.test.sh
+      - name: Run py-runner contract (commands run Python through scripts/py.sh, past a Windows Store python3 stub; #367)
+        run: bash tests/hooks/py-runner.test.sh
       - name: Run context-schema contract (the ownership JSON matches the scanner's contract; write_context.py reads it; #257)
         run: bash tests/context-schema.test.sh
 

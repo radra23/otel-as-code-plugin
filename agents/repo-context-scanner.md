@@ -43,6 +43,10 @@ frameworks, existing OTel coverage, and team ownership. You do NOT write any fil
   field's JSON type: a confidence is a number (`0.9`, not `"0.9"`), a flag a boolean, and an
   unknown value `null`. `scripts/write_context.py` refuses a document with a wrong type, so the
   command would have to scan again.
+- `pyRunnerPath` — the absolute path to `scripts/py.sh`, which runs the first Python that actually
+  starts (on Windows `python3` is often the Microsoft Store stub, #367). Run the fingerprint below
+  through it. If it was not provided, use `python3` if `python3 -c pass` succeeds, else `python`,
+  and say which in `derived.notes`.
 - `priorContext` (optional) — the existing `.claude/otel-context.json`, when one is on disk.
   You MUST merge it per the ownership contract below. **A re-scan that returns
   `businessAttrs: []` and `confirmedAt: null` over a cache that had them destroys work the
@@ -774,11 +778,11 @@ not something a rescan should quietly erase either.
      requirement, which is that both computations use the identical algorithm. Use the exact
      command `/otel-init` Step 1 defines:
      ```
-     git hash-object --stdin-paths | python3 -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])"
+     git hash-object --stdin-paths | bash "<pyRunnerPath>" -c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest()[:16])"
      ```
      (SHA-256 over the raw bytes `git hash-object` printed for the sorted path list, truncated to
-     16 hex characters; `python3` replaces `sha256sum`/`cut`, which do not exist on Windows
-     PowerShell.) For a non-git repo, read and concatenate the files' own bytes in the same sorted
+     16 hex characters; Python replaces `sha256sum`/`cut`, which do not exist on Windows
+     PowerShell, and `<pyRunnerPath>` is the same `scripts/py.sh` `/otel-init` runs it through.) For a non-git repo, read and concatenate the files' own bytes in the same sorted
      order and SHA-256 that instead — there is no git blob to hash without a repo.
      `tests/hooks/freshness-contract.test.sh` keeps this command text identical on both sides, the
      same mechanism that already guards the `identityInputs` regex above — if `/otel-init`'s
