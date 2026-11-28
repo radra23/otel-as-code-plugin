@@ -78,7 +78,7 @@ The tracer name is the service's `name` from the context.
 ## Step 3: Preview the edit
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" span --root <repo root> --file <file> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" span --root <repo root> --file <file> \
   --function <function> --span-name <span name> --tracer-name <service name> [--line <N>] --dry-run
 ```
 
@@ -137,7 +137,7 @@ If the local stack is running (its Grafana answers on the port in `otel-local.co
 arrived?" On yes:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lgtm_check.py" span --grafana http://localhost:<G> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/lgtm_check.py" span --grafana http://localhost:<G> \
   --service <SERVICE_NAME> --name "<span name>" --since 900 --wait 30
 ```
 
@@ -159,7 +159,7 @@ Step 2 does). Then read `businessAttrs` from the cache:
 - A `dimension` is not emitted from code: say so in one line per entry and skip it ("a dimension
   is a label on the request metric, which application code cannot add; the span-based backends
   read it from a span attribute instead").
-- Run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" list --root <repo root>`. An entry whose
+- Run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" list --root <repo root>`. An entry whose
   id `metric-<name with dashes>` is already listed is emitted already: skip it and say where.
 - If nothing is left, say so and stop. If there are no confirmed business attributes at all, point
   at `/otel-business-attrs`; never invent a metric here.
@@ -184,7 +184,7 @@ than an empty panel: it shows a number that means something else.
 **B3. Preview.** For each metric:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" metric --root <repo root> --file <file> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" metric --root <repo root> --file <file> \
   --function <function> --at <line> --where <before|after> --name <metric name> \
   --meter-name <service name> [--value "<expression>"] --dry-run
 ```
@@ -226,7 +226,7 @@ Remove them any time: /otel-uninstrument --enrichment
 If the local stack is running, offer to check one, and on yes run a panel-style query for it:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/lgtm_check.py" query --grafana http://localhost:<G> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/lgtm_check.py" query --grafana http://localhost:<G> \
   --expr 'sum(<stored name>{job="<job>"})' --wait 60 --names '<stored name prefix>.*'
 ```
 
@@ -259,7 +259,7 @@ Step 2 does). Take the service's `rootDir`, its `language`, and its generated bo
 **C2. Report.**
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" clients --root <repo root> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" clients --root <repo root> \
   --service-root <rootDir> --language <nodejs|python> --bootstrap <bootstrap file>
 ```
 
@@ -289,7 +289,7 @@ user) and stop.
 **C3. Turn a package on (Python), one client at a time.**
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" client --root <repo root> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" client --root <repo root> \
   --service-root <rootDir> --name <client> --bootstrap <bootstrap file> --dry-run
 ```
 
@@ -343,7 +343,7 @@ This is the one case where the command writes to a generated file, and it does s
 preview a span around it as in Steps 2 and 3, adding `--client <client>`:
 
 ```
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" span --root <repo root> --file <file> \
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich.py" span --root <repo root> --file <file> \
   --function <function> --span-name <span name> --tracer-name <service name> --client <client> --dry-run
 ```
 

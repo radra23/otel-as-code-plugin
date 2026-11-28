@@ -66,8 +66,9 @@ Check `.claude/otel-context.json`. Apply the freshness rule from `/otel-init` St
 (identity-input fingerprint, not `HEAD`). If stale or absent, dispatch
 `otel-as-code:repo-context-scanner` **passing the existing cache as `priorContext`, `scanTime`
 (the output of `date -u +%Y-%m-%dT%H:%M:%SZ`), `pluginVersion` (the `version` field from
-`${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`), and `contextSchemaPath`
-(`${CLAUDE_PLUGIN_ROOT}/scripts/context-schema.json`, the ownership list it merges by)** and write what it returns via
+`${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`), `contextSchemaPath`
+(`${CLAUDE_PLUGIN_ROOT}/scripts/context-schema.json`, the ownership list it merges by), and
+`pyRunnerPath` (`${CLAUDE_PLUGIN_ROOT}/scripts/py.sh`, the Python it hashes the fingerprint with)** and write what it returns via
 `scripts/write_context.py`, exactly as `/otel-init` Step 4 does (#211) — never by transcribing the
 JSON into a `Write` call. A refresh is a merge, never a replace (see the cache ownership contract
 in `agents/repo-context-scanner.md`).
@@ -133,7 +134,7 @@ If the file already exists:
   it only through the script (never by hand, #255), which replaces any earlier sentinel and stamps
   a 10-minute expiry, so a leftover from an aborted earlier run can never grant a standing
   overwrite authorization:
-  `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" set "<abs path of the otelcol-*.yaml>"`
+  `bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" set "<abs path of the otelcol-*.yaml>"`
 
 ## Step 4: Generate the config
 
@@ -209,7 +210,7 @@ value an `${env:VAR}` reference. Emit no `headers:` block when there are none. S
 ## Step 5: Write the file and validate
 
 Write the YAML config file. If a `.claude/.otel-force` sentinel was created in Step 3, remove it
-now (`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" clear`) so the write-guard is restored for subsequent writes.
+now (`bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py" clear`) so the write-guard is restored for subsequent writes.
 
 Run: `otelcol-contrib validate --config=<filename>` (if otelcol-contrib is on PATH).
 If not on PATH, print: "otelcol-contrib not found on PATH. To validate manually:
