@@ -165,6 +165,35 @@ else
   echo "FAIL: dotnet-testproject fixture still has identity inputs after EXCLUDE ($testproj_survivors) — #208 regression"; fail=$((fail+1))
 fi
 
+# check (#374): a test project the exclude drops must not read as an uncovered service, or #150
+# marks the cache stale on every run. Runs the Step 1 rule on a repo with a real service, both
+# test-project shapes (a tests/ directory and a joined *WebTests name) and a deployment-only service.
+if grep -qF "exclude pattern dropped every one of them (#374)" "$INIT" \
+   && grep -qF "exclude pattern dropped (a test project, #374)" "$SCANNER"; then
+  echo "PASS: /otel-init Step 1 and the scanner exempt identity-excluded test projects from #150 (#374)"; pass=$((pass+1))
+else
+  echo "FAIL: the identity-excluded exemption from the uncovered rule is missing on one side (#374)"; fail=$((fail+1))
+fi
+TREE='src/Api/Api.csproj
+src/Api.WebTests/Api.WebTests.csproj
+tests/Api.Tests/Api.Tests.csproj
+deploy/keycloak/values.yaml
+CODEOWNERS'
+matched=$(echo "$TREE" | grep -E "$REGEX" | grep -vE '(^|/)CODEOWNERS$' || true)
+kept=$(echo "$matched" | grep -vE "$EXCLUDE" || true)
+under() { echo "$1" | grep -E "^$2(/|$)" || true; }
+uncovered_374=""
+for root in src/Api src/Api.WebTests tests/Api.Tests deploy/keycloak; do
+  [ -n "$(under "$kept" "$root")" ] && continue          # covered
+  [ -n "$(under "$matched" "$root")" ] && continue       # every match excluded on purpose (#374)
+  uncovered_374="$uncovered_374 $root"
+done
+if [ "$uncovered_374" = " deploy/keycloak" ]; then
+  echo "PASS: only the deployment-only service is uncovered; excluded test projects are not (#374)"; pass=$((pass+1))
+else
+  echo "FAIL: uncovered services were [$uncovered_374 ], expected [ deploy/keycloak ] (#374)"; fail=$((fail+1))
+fi
+
 # check: otel-init documents identityExclude as ADDITIVE to the defaults, and the scanner says
 # the same — a repo adding its own pattern must not accidentally lose the built-in test coverage.
 if grep -qiF "identityExclude\` is additive" "$INIT" && grep -qF "additive to the two patterns above" "$SCANNER"; then
