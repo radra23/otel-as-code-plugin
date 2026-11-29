@@ -81,7 +81,13 @@ costs minutes per command for nothing.
    An in-scope service (`inScope: true`) is **uncovered** when no `identityInputs` path other than
    `CODEOWNERS` is at or under its `rootDir`. A path is under `rootDir` when it equals it or starts
    with `<rootDir>/`, and `rootDir: "."` covers every path. `CODEOWNERS` maps owners and says
-   nothing about how a service is built or deployed, so it doesn't count. If any in-scope service
+   nothing about how a service is built or deployed, so it doesn't count. A service is **not**
+   uncovered when step 1's pipeline matched at least one path at or under its `rootDir` and the
+   exclude pattern dropped every one of them (#374): a test project such as
+   `tests/Api.Tests/Api.Tests.csproj` or `src/Api.WebTests/Api.WebTests.csproj` was left out on
+   purpose (#208), not missed. Check it with the same pipeline run without the final
+   `grep -vE "$EXCLUDE"`. Don't compare `rootDir` itself against the pattern, because a joined name
+   is excluded for its file name, never its directory. If any in-scope service
    is uncovered, or `identityInputs` is empty, the cache is STALE. Re-scanning such a service is
    cheap, since there is little source to read. Don't try to fix this by adding deployment
    files to `identityInputs`: the regex can't reproduce them, so the sets would never match (#30).
