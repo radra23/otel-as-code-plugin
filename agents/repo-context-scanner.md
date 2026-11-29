@@ -764,7 +764,9 @@ not something a rescan should quietly erase either.
      An empty list is valid: a GitOps or config-only repo may have none of these files. Store
      `[]` and don't pad it with deployment files. `/otel-init` Step 1 treats an in-scope service
      with no identity input under its `rootDir` as always stale, so its `deployment.configFiles`
-     get re-read on every run (#150).
+     get re-read on every run (#150). The exception is a service whose every matched manifest the
+     exclude pattern dropped (a test project, #374): it was left out on purpose, so it doesn't
+     count as uncovered. Don't add its manifest back to make it covered.
    - `identityFingerprint`: a hash over those files' contents. **This is the SAME lockstep
      relationship as `identityInputs` just above, extended to the fingerprint step (#225, #226
      review) — not a new duplication to prune, but the same twin-computation contract this file
