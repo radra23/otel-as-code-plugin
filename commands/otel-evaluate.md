@@ -44,6 +44,16 @@ print its message, write nothing, exit 0. Do this before the check below: "every
 no OTel" is vacuously true over an empty list, and it would send the user to `/otel-instrument`,
 which cannot do anything here either.
 
+First set aside the **Collector entries** (#372): services whose `instrumentableReason` contains
+"is an existing OTel Collector deployment", the text the scanner writes for one (#176). A
+Collector is infrastructure that telemetry flows through, never instrumented code, so its
+`existingOtel` flags are always `false` and must not count as "this repo has no OTel". The check
+below runs over the other services only. When it would exit with "No existing OTel
+instrumentation detected" and there is at least one Collector entry, print Step 6's Collector
+acknowledgement for each Collector instead, then name any remaining application services as
+having no instrumentation yet (`/otel-instrument` for those), and exit. With no other services at
+all there is nothing to check on disk: go straight to that acknowledgement.
+
 Then decide whether there is anything to audit. If every service reports
 `existingOtel.hasTraces = false` AND `hasMetrics = false` AND `hasLogs = false`, **verify that
 on disk before believing it.** These flags are only as fresh as the last scan, and a cache that
@@ -343,7 +353,9 @@ first — editing it directly may be more appropriate than adding a second, disc
 This is also the fix for the specific failure mode #176 reported: an infra-only repo (no
 application source anywhere) used to come back with an empty `services` list and hit the
 "Empty scan" exit in `/otel-init` Step 2 before ever reaching this command's own checks above —
-the scanner creating this entry at all is what keeps that path from firing.
+the scanner creating this entry at all is what keeps that path from firing. Step 1 sends a repo
+whose only OTel is a Collector straight here (#372); without that, its all-`false` flags made Step
+1 exit with "No existing OTel instrumentation detected" and this message never showed.
 
 **Say the `--force` caveat plainly; do not offer it as the default route.** By the time an audit
 is worth running, the bootstrap has usually been hand-refined, and this report is often the
