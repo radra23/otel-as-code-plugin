@@ -134,10 +134,16 @@ deferred check there means "unverified since generation"; here it means "unknown
 auditor imply this is healthy" #194.)
 
 The check: import the bootstrap, then ask each provider whether it is a REAL SDK-registered
-provider or still the API package's own no-op/proxy default. Verified empirically (Python
-`opentelemetry` 1.x, Node `@opentelemetry/api` 1.x): the default placeholder for every one of
+provider or still the API package's own no-op/proxy default. The default placeholder for every one of
 traces/metrics/logs lacks a working `shutdown` method; the real SDK-registered provider in both
-languages always has one. This is more robust than checking a class name (names drift across SDK
+languages always has one. Node.js needs two more steps, both measured on `@opentelemetry/api`
+1.10.0 with `sdk-node` 0.301.2 (`tests/e2e/evaluate-health.sh` runs the snippet below on the
+golden bootstrap). `trace.getTracerProvider()` always returns the API's `ProxyTracerProvider`,
+with the SDK's provider as its delegate, so the check reads `getDelegate()` (#369: testing the
+proxy itself reported `traces: false` for every healthy service). With nothing registered, the
+delegate is the no-op provider, which has no `shutdown` either. Logs moved into
+`@opentelemetry/api` itself (`api.logs`), and the current SDK no longer registers through
+`@opentelemetry/api-logs`, so the check reads both and counts either one. This is more robust than checking a class name (names drift across SDK
 versions — this project's own earlier attempt via `addSpanProcessor` did not survive contact with
 the installed package; `shutdown` did). Re-verify against the installed version if this ever
 looks wrong — do not assume it holds forever.
@@ -164,15 +170,18 @@ looks wrong — do not assume it holds forever.
   ```
   node -e "
   require('./tracing.js');
-  const { trace, metrics } = require('@opentelemetry/api');
+  const api = require('@opentelemetry/api');
+  const real = (p) => (typeof p.getDelegate === 'function' ? p.getDelegate() : p);
+  const has = (p) => typeof real(p).shutdown === 'function';
   const report = {
-    traces: typeof trace.getTracerProvider().shutdown === 'function',
-    metrics: typeof metrics.getMeterProvider().shutdown === 'function',
+    traces: has(api.trace.getTracerProvider()),
+    metrics: has(api.metrics.getMeterProvider()),
   };
-  try {
-    const { logs } = require('@opentelemetry/api-logs');
-    report.logs = typeof logs.getLoggerProvider().shutdown === 'function';
-  } catch { report.logs = null; }
+  let logsApi = null;
+  try { logsApi = require('@opentelemetry/api-logs').logs; } catch {}
+  report.logs = api.logs || logsApi
+    ? [api.logs, logsApi].some((l) => l && has(l.getLoggerProvider()))
+    : null;
   console.log(JSON.stringify(report));
   "
   ```
