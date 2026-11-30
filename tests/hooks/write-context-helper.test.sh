@@ -302,6 +302,45 @@ check "a replaced cache keeps the old file's permissions, not a temp file's 0600
   'python3 "$SCRIPT" --output "$TMPD/atomic/otel-context.json" < "$TMPD/confirmed_attr.json" >/dev/null \
      && [ "$(python3 -c "import os,stat,sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))" "$TMPD/atomic/otel-context.json")" = "0o644" ]'
 
+# --- #376: a cache git does not ignore is added to .git/info/exclude, never to .gitignore ---
+G="$TMPD/repo376"
+git init -q "$G" && mkdir -p "$G/.claude"
+gitq() { git -C "$G" -c user.email=t@t -c user.name=t "$@"; }
+OUT376=$(python3 "$SCRIPT" --output "$G/.claude/otel-context.json" < "$TMPD/good.json" 2>&1)
+check "an unignored cache gets /.claude/otel-context.json in .git/info/exclude, and says so (#376)" \
+  'grep -qxF "/.claude/otel-context.json" "$G/.git/info/exclude" \
+     && echo "$OUT376" | grep -qF "added to .git/info/exclude"'
+check "after the write, git status shows no untracked cache (#376)" \
+  '[ -z "$(gitq status --porcelain --untracked-files=all)" ]'
+check "the tracked .gitignore is never created or edited by the write (#376)" \
+  '! test -e "$G/.gitignore"'
+OUT376b=$(python3 "$SCRIPT" --output "$G/.claude/otel-context.json" < "$TMPD/good.json" 2>&1)
+check "a second write adds no duplicate rule and prints no note (#376)" \
+  '[ "$(grep -cxF "/.claude/otel-context.json" "$G/.git/info/exclude")" = 1 ] \
+     && ! echo "$OUT376b" | grep -qE "^(NOTE|WARN): .*exclude"'
+
+G2="$TMPD/repo376-ignored"
+git init -q "$G2" && mkdir -p "$G2/.claude" && printf '.claude/otel-context.json\n' > "$G2/.gitignore"
+cp "$G2/.git/info/exclude" "$TMPD/exclude-before" 2>/dev/null || : > "$TMPD/exclude-before"
+OUT376c=$(python3 "$SCRIPT" --output "$G2/.claude/otel-context.json" < "$TMPD/good.json" 2>&1)
+check "a cache .gitignore already covers is left alone: exclude unchanged, no note (#376)" \
+  'cmp -s "$G2/.git/info/exclude" "$TMPD/exclude-before" && ! echo "$OUT376c" | grep -qF "exclude"'
+
+G3="$TMPD/repo376-tracked"
+git init -q "$G3" && mkdir -p "$G3/.claude" && echo '{}' > "$G3/.claude/otel-context.json"
+git -C "$G3" add .claude/otel-context.json
+OUT376d=$(python3 "$SCRIPT" --output "$G3/.claude/otel-context.json" < "$TMPD/good.json" 2>&1); rc376d=$?
+check "a TRACKED cache is still written, with a warning that no ignore rule applies (#376)" \
+  '[ $rc376d -eq 0 ] && echo "$OUT376d" | grep -qF "is tracked by git" \
+     && ! grep -qF "otel-context.json" "$G3/.git/info/exclude"'
+
+gitq commit -q --allow-empty -m init
+gitq worktree add -q "$TMPD/wt376" 2>/dev/null
+mkdir -p "$TMPD/wt376/.claude"
+python3 "$SCRIPT" --output "$TMPD/wt376/.claude/otel-context.json" < "$TMPD/good.json" >/dev/null 2>&1
+check "in a linked worktree the rule lands in the exclude git reads there (#376)" \
+  '[ -z "$(git -C "$TMPD/wt376" status --porcelain --untracked-files=all)" ]'
+
 # --- --help renders the numbered-list docstring readably (not collapsed run-on prose) ---
 check "--help preserves the docstring's numbered-list line breaks" \
   'python3 "$SCRIPT" --help | grep -qF "2. services going from non-empty to empty"'
