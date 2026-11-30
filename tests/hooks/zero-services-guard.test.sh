@@ -31,6 +31,20 @@ done
 
 check "evaluate applies it BEFORE the vacuous 'every service reports no OTel' check" \
   '[ "$(grep -n "Empty scan" commands/otel-evaluate.md | head -1 | cut -d: -f1)" -lt "$(grep -n "Then decide whether there is anything to audit" commands/otel-evaluate.md | cut -d: -f1)" ]'
+# #372: a Collector entry (#176) has all-false existingOtel flags, so it must be set aside before
+# the "no instrumentation" exit, or Step 6's Collector acknowledgement can never show.
+COLLECTOR_PHRASE='is an existing OTel Collector deployment'
+check "evaluate matches Collector entries by the exact phrase the scanner writes" \
+  'grep -qF "\"$COLLECTOR_PHRASE\"" commands/otel-evaluate.md'
+check "the scanner still writes that phrase into a Collector entry's instrumentableReason" \
+  'tr "\n" " " < agents/repo-context-scanner.md | tr -s " " | grep -qF "$COLLECTOR_PHRASE"'
+check "evaluate sets Collector entries aside BEFORE the 'every service reports no OTel' check" \
+  '[ "$(grep -n "set aside the \*\*Collector entries\*\*" commands/otel-evaluate.md | cut -d: -f1)" -lt "$(grep -n "Then decide whether there is anything to audit" commands/otel-evaluate.md | cut -d: -f1)" ]'
+check "evaluate routes a Collector-only repo to Step 6's acknowledgement, not /otel-instrument" \
+  'grep -qF "print Step 6'"'"'s Collector" commands/otel-evaluate.md && grep -qF "acknowledgement for each Collector instead" commands/otel-evaluate.md'
+check "the scanner detects a Collector chart installed from a CI step (#372)" \
+  'grep -qF "A CI step that installs an OTel Collector chart (#372)" agents/repo-context-scanner.md'
+
 check "backend applies it BEFORE the unconfirmed-attributes prompt (so --yes cannot get past it)" \
   '[ "$(grep -n "Empty scan" commands/otel-backend.md | head -1 | cut -d: -f1)" -lt "$(grep -n "If \`context.confirmedAt\` is null" commands/otel-backend.md | cut -d: -f1)" ]'
 check "instrument says the No candidates branch is not for an empty list" \

@@ -237,6 +237,14 @@ not something a rescan should quietly erase either.
        `helm_release` resource in `.tf`, not a raw manifest — `/otel-remediate` still needs to
        read the actual rendered config to know what's set (an inline `yamlencode` values block in
        `.tf` is itself a valid "deployment config file" for that purpose).
+   - **A CI step that installs an OTel Collector chart (#372).** The same Collector can be
+     deployed with no `helm_release` and no `Chart.yaml`: a step in one of the CI workflow files
+     above runs `helm upgrade --install` (or `helm install`) with the `opentelemetry-collector`
+     chart, and its values file (`-f`/`--values`) is in this repo. Read that values file and
+     treat it exactly like the Collector outcome of the Terraform rule above: one service entry,
+     `name` from the release name the command passes, the same `instrumentableReason` text (with
+     `<file>` naming the workflow and the values file), and the values file in
+     `deployment.configFiles`. A step that installs some other chart is not this rule.
    - **A raw `Chart.yaml` (not Terraform-wrapped — that's the rule above) whose workload has no
      matching host project in this repo (#206).** Different failure shape from the Terraform
      case: here the chart itself is ordinary Helm source, sitting in the repo, but the
