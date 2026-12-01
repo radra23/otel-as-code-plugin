@@ -88,8 +88,12 @@ branch that is not checked out, or the files were deleted). Say so — "cache re
 instrumentation for <service> but none of `<bootstrapFiles>` exists; treating it as
 uninstrumented" — set its three flags to `false` and its `bootstrapFiles` to `[]` for the rest of
 this run (and in the cache, unless `--no-cache-write`), then apply the check above with the
-corrected flags. If some files exist, keep only those that do. Step 2 never reads a path this
-check did not find.
+corrected flags. In every other case, still drop the paths that do not exist from
+`bootstrapFiles` (in the cache too, unless `--no-cache-write`). When some files exist, keep only
+those. When none exists but the manifest still declares an OTel dependency, keep the flags, set
+`bootstrapFiles` to `[]`, and say so: "<service> declares an OTel dependency but none of
+`<bootstrapFiles>` exists; auditing the manifest only". The cache never keeps a bootstrap path
+that is gone, and Step 2 never reads a path this check did not find.
 
 ## Step 2: Collect existing OTel files
 
