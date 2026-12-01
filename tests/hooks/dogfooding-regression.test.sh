@@ -1173,7 +1173,7 @@ check "#194 /otel-evaluate adds a bootstrap-health verification step (the comman
 check "#194 the check is reasoned around the no-op provider lacking a working shutdown method" \
   'grep -qF "lacks a working \`shutdown\` method" "$EVALCMD"'
 check "#194 deps-absent defers rather than assuming health (checked: false, not healthy)" \
-  'grep -qF "{\"checked\": false}" "$EVALCMD" && grep -qiE "do not assume health" "$EVALCMD"'
+  'grep -qF "{\"checked\": false, \"reason\": \"<what is missing>\"}" "$EVALCMD" && grep -qiE "do not assume health" "$EVALCMD"'
 check "#194 the result is passed to the auditor as bootstrapHealth" \
   'grep -qF "\`bootstrapHealth\`: the per-service result from Step 3" "$EVALCMD"'
 check "#194 auditor's Input defines bootstrapHealth as a fact, not a claim to re-derive" \

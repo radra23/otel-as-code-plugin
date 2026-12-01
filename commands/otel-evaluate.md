@@ -152,9 +152,13 @@ so this check runs here and is passed down as a fact.
 Applies to **Node.js and Python** bootstraps only (the two the bug was reported against); skip
 for other languages. For each service with a non-empty `existingOtel.bootstrapFiles`:
 
-Run the smoke only if the SDK dependencies are installed (`node_modules` / the venv present). If
-not, DO NOT fail and DO NOT assume health — record `{"checked": false}` for that service and say
-verification was skipped. (Mirrors `/otel-instrument` Step 7's deferral, but the stakes differ: a
+Run the smoke only if the SDK dependencies are installed: `node_modules` for Node.js; for Python,
+a virtualenv in the service (`.venv`/`venv`) with its OWN interpreter (`bin/python`, or
+`Scripts/python.exe` on Windows). A folder with packages but no interpreter (a `pip --target`
+directory) is not one: running the system Python against it found `opentelemetry` in the global
+site-packages and reported a health the service does not have (#370). If not installed, DO NOT
+fail and DO NOT assume health — record `{"checked": false, "reason": "<what is missing>"}` for
+that service and say verification was skipped. (Mirrors `/otel-instrument` Step 7's deferral, but the stakes differ: a
 deferred check there means "unverified since generation"; here it means "unknown — do not let the
 auditor imply this is healthy" #194.)
 
@@ -173,10 +177,21 @@ versions — this project's own earlier attempt via `addSpanProcessor` did not s
 the installed package; `shutdown` did). Re-verify against the installed version if this ever
 looks wrong — do not assume it holds forever.
 
-- **Python** (`cd` to the service's `rootDir` first; adjust the import to the bootstrap's module
-  name without `.py`):
+**Run both with a dummy endpoint**, `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9` (nothing
+listens on port 9), as the commands below do (#370). A bootstrap that turns export off when no
+endpoint is set (this plugin's own goldens do: every exporter is `none`, so no provider is
+registered) otherwise reads as all-`false`, a failure by design rather than a broken setup. The
+dummy endpoint also keeps a real one from your shell receiving smoke-test data. Set nothing else:
+forcing `OTEL_*_EXPORTER=otlp` would switch on a signal the bootstrap keeps off on purpose (logs,
+in both goldens), and its `false` is the correct answer.
+
+- **Python** (`cd` to the service's `rootDir` first; `<venv-python>` is the virtualenv's own
+  interpreter found above; adjust the import to the bootstrap's module name without `.py`). `-I`
+  keeps `PYTHONPATH` and the user site-packages out, so only the virtualenv's packages count; it
+  also drops the current directory from the path, which the first line puts back:
   ```
-  python -c "
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 <venv-python> -I -c "
+  import json, os, sys; sys.path.insert(0, os.getcwd())
   import <bootstrap_module>
   from opentelemetry import trace, metrics
   from opentelemetry import _logs
@@ -187,13 +202,13 @@ looks wrong — do not assume it holds forever.
       ('logs', _logs.get_logger_provider()),
   ):
       report[signal] = hasattr(provider, 'shutdown')
-  print(report)
+  print(json.dumps(report))
   "
   ```
 - **Node.js** (adjust the `require` path to the bootstrap file; `@opentelemetry/api-logs` may not
   be a dependency — fall back to `{logs: null}` if the `require` throws):
   ```
-  node -e "
+  OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 node -e "
   require('./tracing.js');
   const api = require('@opentelemetry/api');
   const real = (p) => (typeof p.getDelegate === 'function' ? p.getDelegate() : p);
@@ -216,9 +231,18 @@ fallback itself is broken), that is a DIFFERENT, more severe finding the auditor
 checks already cover (a throw that breaks the app); record `{"checked": true, "importError":
 "<message>"}` for that service and let the auditor's own dimension 6 report it.
 
+**Except a TypeScript source Node cannot load as it stands** (#370). A `.ts`/`.mts`/`.cts`
+bootstrap runs compiled in production, and `node` loading the source directly can fail where `tsc`
+does not: `ERR_IMPORT_ATTRIBUTE_MISSING` for a `.json` import without `with { type: 'json' }`,
+`ERR_UNKNOWN_FILE_EXTENSION`, or a `SyntaxError` on syntax Node's type stripping does not support.
+That says nothing about the app. Require the compiled output instead when it exists (the
+`tsconfig.json` `outDir`, e.g. `dist/tracing.js`); otherwise record `{"checked": false, "reason":
+"TypeScript source not loadable by node directly: <error code>"}`, never `importError`.
+
 Record the result per service as `bootstrapHealth[serviceId]` — `{"checked": bool, "traces":
-bool|null, "metrics": bool|null, "logs": bool|null}` (or the `importError` shape above) — to pass
-to the auditor in Step 4.
+bool|null, "metrics": bool|null, "logs": bool|null}` (or the `importError` shape above), with a
+`"reason"` whenever `checked` is `false`, so the auditor can say why verification was skipped —
+to pass to the auditor in Step 4.
 
 ## Step 4: Dispatch brownfield-auditor
 
