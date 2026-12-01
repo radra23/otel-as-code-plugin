@@ -318,10 +318,11 @@ jobs:
           node-version: '20'
       - run: bash tests/e2e/nextjs-sigterm-flush.sh
 
-  # /otel-evaluate Step 3's Node.js health snippet, read out of the command, run on the golden
-  # bootstrap with real packages: an SDK must read as registered, nothing loaded as the default.
+  # /otel-evaluate Step 3's Node.js and Python health snippets, read out of the command with the
+  # dummy endpoint their command line sets, run on the golden bootstraps with real packages and no
+  # endpoint in the environment: an SDK must read as registered, nothing loaded as the default.
   evaluate-health:
-    name: /otel-evaluate Node.js bootstrap health (#369)
+    name: /otel-evaluate bootstrap health, Node.js and Python (#369, #370)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -329,6 +330,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - run: bash tests/e2e/evaluate-health.sh
 
   e2e:
