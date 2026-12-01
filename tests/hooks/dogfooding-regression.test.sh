@@ -983,18 +983,17 @@ check "#213 fixture service-b has no OTLP endpoint anywhere — no env, no envFr
 EVAL_CMD="commands/otel-evaluate.md"
 AUDITOR="agents/brownfield-auditor.md"
 
-check "#214 Step 4 applies all four auditor statuses, not only refuted" \
-  'grep -qF "Apply all four" "$EVAL_CMD" \
-     && grep -q "\`new\`" "$EVAL_CMD" && grep -q "\`confirmed\`" "$EVAL_CMD" \
-     && grep -q "\`corrected\`" "$EVAL_CMD"'
+check "#214 the write-back applies all four auditor statuses (through apply_audit.py since #373)" \
+  'grep -qF "scripts/apply_audit.py\"" "$EVAL_CMD" \
+     && grep -qF "STATUSES = (\"new\", \"confirmed\", \"corrected\", \"refuted\")" scripts/apply_audit.py'
 check "#214 a new CV finding is appended to conformanceIssues with source:auditor" \
   'grep -qF "\"source\": \"auditor\"" "$EVAL_CMD"'
 check "#214 a new CR finding appends the bare attribute key to highCardinalityAttributes" \
-  'grep -qF "highCardinalityAttributes\` if not already present" "$EVAL_CMD"'
+  'grep -qF "highCardinalityAttributes new: add the key" scripts/apply_audit.py'
 check "#214 merged findings are deduped by (file, violation) / by key" \
-  'grep -qiE "Dedup .conformanceIssues. by" "$EVAL_CMD"'
+  'grep -qF "(deduplicated by file and" scripts/apply_audit.py'
 check "#214 derivedAt is re-stamped with a real date -u run, not left stale" \
-  'grep -qF "date -u +%Y-%m-%dT%H:%M:%SZ" "$EVAL_CMD" && grep -q "derivedAt" "$EVAL_CMD"'
+  'grep -qF -- "--now \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\"" "$EVAL_CMD" && grep -qF "derived[\"derivedAt\"] = now" scripts/apply_audit.py'
 check "#214 scanner's own conformanceIssues entries carry source:scanner (mirrors nameSource etc.)" \
   'grep -qF "\"source\": \"scanner\"" "$SCANNER"'
 check "#214 scanner documents that /otel-evaluate is the one setting source:auditor" \

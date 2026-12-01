@@ -144,11 +144,11 @@ check "scanner unions auditor-sourced derived entries forward across a rescan in
    && grep -qiF "union, never replace" "$SCANNER"'
 check "scanner also carries a refuted:true entry forward the same way" \
   'grep -qF "carrying \`\"refuted\": true\`" "$SCANNER"'
-check "otel-evaluate sets refuted:true/refutedAt on a CV entry instead of deleting it" \
-  'grep -qF "set \`\"refuted\": true\` and" "$EVAL" \
-   && grep -qF "do NOT delete it (#226)" "$EVAL"'
-check "otel-evaluate still removes a refuted CR entry (string-list shape has no per-entry history slot)" \
-  'grep -qF "refuted\` on a **\`CR\`**" "$EVAL" && grep -qiF "remove the key from the list" "$EVAL"'
+check "the write-back marks a refuted conformanceIssues entry refuted, never deletes it (#226; apply_audit.py since #373)" \
+  'tr "\n" " " < "$EVAL" | tr -s " " | grep -qF "and never deletes it (#226" \
+   && grep -qF "refuted: keep it," scripts/apply_audit.py && grep -qF "[\"refuted\"] = True" scripts/apply_audit.py'
+check "a refuted CR key is still removed (string-list shape has no per-entry history slot)" \
+  'grep -qF "highCardinalityAttributes new: add the key; corrected: rename it; refuted: remove it" scripts/apply_audit.py'
 check "auditor knows a refuted:true entry it is handed is retained history, not something to re-litigate" \
   'grep -qF "is a claim a PRIOR audit already disproved" "$AUDITOR"'
 

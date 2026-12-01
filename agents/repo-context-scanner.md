@@ -628,11 +628,13 @@ not something a rescan should quietly erase either.
 
    When a service has `existingOtel.hasTraces || hasMetrics || hasLogs` true (it IS instrumented)
    and `endpointConfigured` resolves to a definite `false` (not `null` — an unresolved reference
-   is not evidence of absence), add a `derived.conformanceIssues` entry: severity `"warning"`,
-   violation naming that the service exports telemetry with no configured destination (the SDK's
-   default — commonly `localhost:4317` — silently applies). Instrumented-with-nowhere-to-send-it
-   is a real finding every time; without this entry it surfaces only if `/otel-evaluate`'s audit
-   happens to re-derive it, instead of being visible straight from the cache.
+   is not evidence of absence), add a `derived.notes` entry naming that the service exports
+   telemetry with no configured destination (the SDK's default — commonly `localhost:4317` —
+   silently applies). Instrumented-with-nowhere-to-send-it is a real finding every time; without
+   this note it surfaces only if `/otel-evaluate`'s audit happens to re-derive it, instead of
+   being visible straight from the cache. It goes in `notes`, never `conformanceIssues` (#373):
+   it is a provisioning gap, which the auditor files as `CF`, not a semantic-convention
+   violation, and an entry in the wrong list was re-filed by every audit with nothing to move it.
 
    Alongside it, `deploymentEnvConfigured` — the same three-state rule, but for `DEPLOYMENT_ENV`:
    `true` only if you saw `DEPLOYMENT_ENV` actually set (not merely referenced) in one of the same

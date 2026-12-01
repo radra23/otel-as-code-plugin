@@ -204,7 +204,8 @@ yes, run the same command without `--dry-run`. Handle a `dependency:` line as St
 
 **B5. Record the call site.** For each metric applied, set `callSite` on its `businessAttrs`
 entry (`{"file": "<file>", "function": "<function>"}`) and write the cache back through
-`scripts/write_context.py` with `--existing`, exactly as `/otel-init` Step 4 does. Change nothing
+`scripts/write_context.py` with `--existing` and `--edit` (the cache keeps its scan's `scannedAt`
+and `pluginVersion`, which may be days old, #373), otherwise exactly as `/otel-init` Step 4 does. Change nothing
 else in the cache.
 
 **B6. Say how to see it.** Metrics are sent on an interval, not per request, so they take a
