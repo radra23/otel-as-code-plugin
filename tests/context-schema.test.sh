@@ -113,12 +113,16 @@ for sec in ("topLevel", "services", "conflicts"):
         owned |= {"schemaVersion", "services", "conflicts"}
     typed = set(s["types"])
     problems += [f"{sec}.{f} has an owner but no type" for f in sorted(owned - typed)]
-    problems += [f"{sec}.{f} has a type but no owner" for f in sorted(typed - owned)]
+    # a nested field ("existingOtel.setupCall") is owned through its parent's "existingOtel.*"
+    problems += [f"{sec}.{f} has a type but no owner" for f in sorted(typed - owned)
+                 if not ("." in f and f"{f.split('.')[0]}.*" in s["scanner"] + s["user"])]
     problems += [f"{sec}.{f}: unknown type {t!r}" for f, t in s["types"].items() if t not in kinds]
 template = json.loads(re.search(r"## Output.*?```json\n(.*?)\n```", text, re.S).group(1))
 def agree(obj, sec, where):
     for f, t in schema[sec]["types"].items():
-        v = obj.get(f)
+        v = obj
+        for part in f.split("."):
+            v = v.get(part) if isinstance(v, dict) else None
         if v is None or t not in kinds:
             continue
         if not isinstance(v, kinds[t]) or (t == "number" and isinstance(v, bool)):
@@ -155,6 +159,15 @@ check "null is accepted for a typed field" 'typed_write "d[\"services\"][0][\"la
 check "a field the schema does not type is not checked" 'typed_write "d[\"services\"][0][\"somethingNew\"]=42"'
 
 check "the slim directory build ships the schema" 'grep -qF "scripts/context-schema.json" scripts/build-directory.sh'
+
+# #370: a nested typed field. existingOtel.setupCall is an object or null; a string is refused.
+sc() { printf '{"schemaVersion":"2","scannedAt":"%s","services":[{"id":"a","existingOtel":{"setupCall":%s}}]}' "$NOW" "$1"; }
+out=$(sc '"configure_telemetry"' | python3 scripts/write_context.py --output "$T/sc.json" 2>&1); rc=$?
+check "a nested typed field is enforced: existingOtel.setupCall as a string is refused (#370)" \
+  '[ "$rc" = 1 ] && grep -qF "existingOtel.setupCall" <<<"$out" && [ ! -e "$T/sc.json" ]'
+check "existingOtel.setupCall as an object, or null, is written (#370)" \
+  'sc '"'"'{"module":"telemetry","function":"configure_telemetry","calledFrom":"function_app.py:3","package":null}'"'"' | python3 scripts/write_context.py --output "$T/sc1.json" >/dev/null \
+   && sc null | python3 scripts/write_context.py --output "$T/sc2.json" >/dev/null'
 
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

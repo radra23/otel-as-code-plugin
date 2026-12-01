@@ -124,7 +124,9 @@ def check_types(doc):
     because every later reader would otherwise act on it: the string "false" is truthy."""
     def check(fields, where, types):
         for key, expected in types.items():
-            value = fields.get(key)
+            value = fields
+            for part in key.split("."):  # "existingOtel.setupCall" types a nested field
+                value = value.get(part) if isinstance(value, dict) else None
             if value is None:
                 continue
             ok = isinstance(value, JSON_TYPES[expected])

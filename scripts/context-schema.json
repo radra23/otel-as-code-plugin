@@ -31,7 +31,7 @@
       "inScope": "boolean", "instrumentableReason": "string", "host": "string", "hostSource": "string",
       "hostConfidence": "number", "framework": "string", "frameworkVersion": "string",
       "runnableEntry": "string", "hasDockerfile": "boolean", "cliEntryPoints": "array",
-      "deployment": "object", "existingOtel": "object", "derived": "object", "scopeOverride": "string",
+      "deployment": "object", "existingOtel": "object", "existingOtel.setupCall": "object", "derived": "object", "scopeOverride": "string",
       "namespace": "string", "namespaceSource": "string", "namespaceConfidence": "number",
       "team": "string", "teamSource": "string", "teamConfidence": "number"
     }
