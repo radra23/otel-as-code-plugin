@@ -79,7 +79,7 @@ Check `.claude/otel-context.json`. Apply the freshness rule from `/otel-init` St
 (the output of `date -u +%Y-%m-%dT%H:%M:%SZ`), `pluginVersion` (the `version` field from
 `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`), `contextSchemaPath`
 (`${CLAUDE_PLUGIN_ROOT}/scripts/context-schema.json`, the ownership list it merges by), and
-`pyRunnerPath` (`${CLAUDE_PLUGIN_ROOT}/scripts/py.sh`, the Python it hashes the fingerprint with)** and write what it returns via
+`pyRunnerPath` (`${CLAUDE_PLUGIN_ROOT}/scripts/py.sh`, the Python it hashes the fingerprint with) and `outputPath` (`.claude/otel-scan.json`, the file it writes its reply to, #377)** and write what it returns via
 `scripts/write_context.py`, exactly as `/otel-init` Step 4 does (#211) — never by transcribing the
 JSON into a `Write` call. A refresh is a merge, never a replace (see the cache ownership contract
 in `agents/repo-context-scanner.md`). The scanner records existing OTel on disk in
