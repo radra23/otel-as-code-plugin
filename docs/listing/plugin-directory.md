@@ -29,6 +29,11 @@ and its workflow stay in place, so a resubmission is one Validate away if the ru
 the plugin is ever submitted from a Verified organization. The rest of this file is the
 submission as it was prepared.
 
+The Verified requirement has no documented path.
+https://github.com/anthropics/claude-plugins-official/issues/7024 asks how an organization
+becomes Verified. On 1 December 2026 it was open, and none of its 43 comments came from a member
+of the `anthropics` organization.
+
 ## Sources read
 
 Official pages (fetched 2026-11-14):
