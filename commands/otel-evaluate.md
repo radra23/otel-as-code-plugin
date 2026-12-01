@@ -162,6 +162,20 @@ that service and say verification was skipped. (Mirrors `/otel-instrument` Step 
 deferred check there means "unverified since generation"; here it means "unknown — do not let the
 auditor imply this is healthy" #194.)
 
+Then check that what is installed is what the lockfile says (#370: a field run found
+`@opentelemetry/api` 1.9.1 in `node_modules` with 1.10.0 locked, so the check measured code the
+service does not ship). From the repo root:
+```
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/deps_match.py" --root <repo root> --service-root <rootDir> --language <nodejs|python>
+```
+It only reads files (the lockfile, `node_modules/*/package.json`, the virtualenv's `*.dist-info`
+folders) and prints one JSON object. On `"match": false`, do not run the check: record
+`{"checked": false, "reason": "installed deps differ from lockfile: <package> <installed> vs
+<locked>, ..."}` (`installed` `null` reads "not installed") and tell the user to reinstall. On
+`true`, run it. On `null` (no lockfile or no pins to compare), run it too, and add the script's
+`reason` to the result as `"lockfile": "<reason>"`, so the auditor knows the installed versions
+were not compared.
+
 The check: import the bootstrap, then ask each provider whether it is a REAL SDK-registered
 provider or still the API package's own no-op/proxy default. The default placeholder for every one of
 traces/metrics/logs lacks a working `shutdown` method; the real SDK-registered provider in both
