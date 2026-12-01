@@ -9,8 +9,8 @@ First-run setup for otel-as-code. Run this before any other /otel-* command.
 This command is safe to re-run; it will refresh the context cache if stale.
 
 ## Flags
-- `--local-ignore` — write the ignore rules for `.claude/otel-context.json` and
-  `.claude/.otel-force` to `.git/info/exclude` instead of the tracked `.gitignore` (#212). Use
+- `--local-ignore` — write the ignore rules for `.claude/otel-context.json`,
+  `.claude/otel-scan.json` and `.claude/.otel-force` to `.git/info/exclude` instead of the tracked `.gitignore` (#212). Use
   this when evaluating someone else's repo, or any repo with a policy that nothing may be
   committed or left dirty: `.git/info/exclude` is honoured by git exactly like `.gitignore` but
   lives inside `.git/` — it is never tracked, never shows up in `git status`, and never needs
@@ -155,6 +155,12 @@ the high-cardinality list:
   `priorContext`, #257).
 - `pyRunnerPath`: `${CLAUDE_PLUGIN_ROOT}/scripts/py.sh` (an absolute path the subagent runs its
   fingerprint through, so it gets the same working Python as this step, #367).
+- `outputPath`: `.claude/otel-scan.json`, relative to the repo root (#377). The scanner writes its
+  reply there and returns only `Wrote .claude/otel-scan.json` (plus its merge line), so a 50-70 KB
+  reply neither overflows the subagent hand-back nor gets retyped here. A path inside the repo's
+  ignored `.claude/`, not a temp directory: on Windows, Git Bash's `/tmp/...` is a path the native
+  Python `py.sh` finds cannot open. Run `mkdir -p .claude` first, and delete any stale
+  `.claude/otel-scan.json` left by an aborted run before dispatching.
 
 **If a cache already existed, pass its full contents as `priorContext`.** The scanner merges it
 per the cache ownership contract in `agents/repo-context-scanner.md` — scanner-owned fields are
@@ -163,7 +169,8 @@ refreshed from disk, user-owned fields (`businessAttrs`, `confirmedAt`, `namespa
 verbatim. A refresh is a MERGE, never a replace. Writing a bare scan over a confirmed cache
 silently discards every answer `/otel-business-attrs` collected, and the user is not told.
 
-Wait for the JSON response, then hand it to `scripts/write_context.py` in Step 4 — that script,
+Wait for the `Wrote .claude/otel-scan.json` reply. `Read` that file for what the next steps show
+(the services, the empty-scan check below), then hand the file itself to `scripts/write_context.py` in Step 4 — that script,
 not this step, is what refuses to write a result whose user-owned fields went empty over a cache
 where they were not (#211). If it refuses, the merge did not run; re-dispatch with `priorContext`
 rather than trying to patch the JSON by hand before retrying the write.
@@ -174,7 +181,8 @@ cache you loaded already has `services: []`:
   detection rules in the otel-as-code docs."
 - **Write nothing and exit 0.** In particular do NOT write the scan to `.claude/otel-context.json`:
   the `.gitignore` update below lives in Step 4, which an empty scan never reaches, so a cache
-  written here is left as an untracked file in the user's repo.
+  written here is left as an untracked file in the user's repo. Delete the scanner's reply file
+  too (`rm -f .claude/otel-scan.json`, #377): `write_context.py`, which would remove it, never runs.
 - `/otel-evaluate`, `/otel-instrument`, `/otel-collector` and `/otel-backend` apply this same rule
   right after they load or refresh the context (#164), and it overrides their "write what it
   returns" instruction for a scan with no services. They reference it rather than restate it,
@@ -244,22 +252,24 @@ Write `.claude/otel-services.json`. Run `date -u +%Y-%m-%dT%H:%M:%SZ` and use it
 ```
 
 **Write `.claude/otel-context.json` via `scripts/write_context.py` (#211) — never by transcribing
-the scanner's JSON into a `Write` call by hand.** The scanner's response is the full JSON string
-from Step 2; pipe it to the script on stdin rather than retyping it, since a hand transcription of
-~10 KB is exactly where a field gets silently dropped, reordered, or truncated:
+the scanner's JSON into a `Write` call or a heredoc by hand.** The scanner wrote its reply to
+`.claude/otel-scan.json` in Step 2; the script reads that file (#377: replies of 53-69 KB arrived
+only as a 2 KB preview, so there was nothing complete to copy, and a copy of ~10 KB is exactly
+where a field gets silently dropped, reordered, or truncated):
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/write_context.py" \
+  --input .claude/otel-scan.json \
   --output .claude/otel-context.json \
   --existing .claude/otel-context.json \
-  --plugin-root "${CLAUDE_PLUGIN_ROOT}" <<'JSON'
-<the scanner's raw JSON response, verbatim>
-JSON
+  --plugin-root "${CLAUDE_PLUGIN_ROOT}"
 ```
 
-Pass the reply as it came, including the `Merged prior cache: …` line the scanner adds after the
-JSON when it merged `priorContext`: the script writes the object and prints that line back as
-`NOTE:` (#368). Anything else after the object (a second object, a fenced block) is refused.
+The file holds the JSON object and, when the scanner merged `priorContext`, its `Merged prior
+cache: …` line: the script writes the object and prints that line back as `NOTE:` (#368). Anything
+else after the object (a second object, a fenced block) is refused. The script deletes the file
+after a successful write and leaves it on a refusal. If the scanner returned JSON in its reply
+instead of writing the file, do not copy it: dispatch the scanner again with `outputPath`.
 
 The script re-derives, in code, the same checks this step used to ask the model to hold in its
 head while copying: it refuses (nonzero exit, nothing written) if the new JSON would empty a
@@ -271,7 +281,8 @@ loosening a check — the refusal means Step 2 needs to be redone with the real 
 refreshes the cache invokes this same script the same way; they cross-reference this step rather
 than restating the invocation.
 
-**Update the ignore rules.** `.claude/otel-context.json` and `.claude/.otel-force` are ephemeral
+**Update the ignore rules.** `.claude/otel-context.json`, `.claude/otel-scan.json` (the scanner's
+reply, #377) and `.claude/.otel-force` are ephemeral
 and must be ignored; `.claude/otel-services.json` is the shared service map and must stay
 committable.
 
@@ -279,7 +290,7 @@ committable.
 two files are interchangeable to git — both are plain gitignore-syntax pattern lists, and a file
 matching a rule in *either* is ignored — but only `.gitignore` is tracked. `--local-ignore` exists
 for a repo where nothing may be committed or left dirty (someone else's repo, or one under a
-strict change policy): with it, write the two rules below to `.git/info/exclude` instead, which
+strict change policy): with it, write the rules below to `.git/info/exclude` instead, which
 git honours identically but which lives inside `.git/` and is never tracked, never shows up in
 `git status`, and never needs committing. Say which file you used either way.
 
@@ -304,11 +315,11 @@ directory** — the directory rule itself has to change:
   was asked to avoid. Warn instead, and say the cache files are covered by `.git/info/exclude` but
   `.claude/otel-services.json` is still swallowed by the tracked rule until the user fixes it
   themselves.
-- If there is no blanket rule in the target file, append the two specific paths if absent:
-  `.claude/otel-context.json` and `.claude/.otel-force`.
+- If there is no blanket rule in the target file, append the three specific paths if absent:
+  `.claude/otel-context.json`, `.claude/otel-scan.json` and `.claude/.otel-force`.
 - Do NOT add `.claude/otel-services.json` to either file — users should commit the service map.
-- `write_context.py` has already added `/.claude/otel-context.json` to `.git/info/exclude` if git
-  did not ignore it (#376: every command writes the cache, and a repo that never ran `/otel-init`
+- `write_context.py` has already added `/.claude/otel-context.json` and `/.claude/otel-scan.json`
+  to `.git/info/exclude` if git did not ignore them (#376: every command writes the cache, and a repo that never ran `/otel-init`
   was left with an untracked file). That rule is local and harmless beside the `.gitignore` one:
   add the `.gitignore` rule anyway, so other clones ignore the cache too.
 

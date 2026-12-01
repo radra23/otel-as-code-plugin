@@ -22,6 +22,7 @@ docs/*
 # Ephemeral otel-as-code runtime files
 .claude/.otel-force
 .claude/otel-context.json
+.claude/otel-scan.json
 
 # Local review/critique reports — kept locally, not shipped in the public repo
 .claude/reviews/

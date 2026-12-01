@@ -341,6 +341,68 @@ python3 "$SCRIPT" --output "$TMPD/wt376/.claude/otel-context.json" < "$TMPD/good
 check "in a linked worktree the rule lands in the exclude git reads there (#376)" \
   '[ -z "$(git -C "$TMPD/wt376" status --porcelain --untracked-files=all)" ]'
 
+# --- #377: the scanner writes its reply to a file; the command never hands it back or retypes it ---
+# Field replies ran to 53-69 KB, past what a subagent hands back. Build one that size, write it with
+# the heredoc the scanner's Output section prescribes (delimiter read from the doc), then --input.
+G4="$TMPD/repo377"; git init -q "$G4"; mkdir -p "$G4/.claude"
+DELIM=$(grep -oE "<<'[A-Z_]+'" agents/repo-context-scanner.md | head -1 | tr -d "<'")
+python3 - "$NOW" "$REAL_VERSION" > "$TMPD/big377.json" <<'PY'
+import json, sys
+svcs = [{"id": f"svc{i}", "name": f"service-{i}", "rootDir": f"services/s{i}", "language": "python",
+         "existingOtel": {"traces": False, "metrics": False, "logs": False, "bootstrapFiles": []},
+         "derived": {"notes": ["x" * 300 for _ in range(3)]}} for i in range(60)]
+print(json.dumps({"schemaVersion": "2", "scannedAt": sys.argv[1], "pluginVersion": sys.argv[2],
+                  "businessAttrs": [], "services": svcs}, indent=2))
+PY
+{ printf "cat > .claude/otel-scan.json <<'%s'\n" "$DELIM"; cat "$TMPD/big377.json";
+  echo "Merged prior cache: kept 0 confirmed business attributes."; echo "$DELIM"; } > "$TMPD/scanner377.sh"
+(cd "$G4" && bash "$TMPD/scanner377.sh")
+check "the scanner doc's heredoc delimiter is present and the 70 KB reply lands intact (#377)" \
+  '[ -n "$DELIM" ] && [ "$(wc -c < "$G4/.claude/otel-scan.json")" -gt 60000 ] \
+     && python3 -c "import json,sys; json.JSONDecoder().raw_decode(open(sys.argv[1]).read())" "$G4/.claude/otel-scan.json"'
+OUT377=$(cd "$G4" && python3 "$OLDPWD/$SCRIPT" --input .claude/otel-scan.json --output .claude/otel-context.json \
+  --existing .claude/otel-context.json --plugin-root "$OLDPWD" 2>&1); rc377=$?
+check "--input writes the cache from the file, with all 60 services (#377)" \
+  '[ $rc377 -eq 0 ] && python3 -c "import json,sys; assert len(json.load(open(sys.argv[1]))[\"services\"])==60" "$G4/.claude/otel-context.json"'
+check "--input prints the merge line from the file as a NOTE (#377, #368)" \
+  'echo "$OUT377" | grep -qF "NOTE: Merged prior cache: kept 0 confirmed business attributes."'
+check "--input deletes the scan file after a successful write (#377)" '[ ! -e "$G4/.claude/otel-scan.json" ]'
+check "neither the scan file nor the cache shows in git status (#377, #376)" \
+  '[ -z "$(git -C "$G4" status --porcelain --untracked-files=all)" ]'
+
+echo '{"schemaVersion":"1.0"}' > "$G4/.claude/otel-scan.json"
+OUT377b=$(python3 "$SCRIPT" --input "$G4/.claude/otel-scan.json" --output "$G4/.claude/otel-context.json" 2>&1); rc377b=$?
+check "a refused --input leaves the scan file in place and keeps the old cache (#377)" \
+  '[ $rc377b -ne 0 ] && [ -e "$G4/.claude/otel-scan.json" ] \
+     && python3 -c "import json,sys; assert len(json.load(open(sys.argv[1]))[\"services\"])==60" "$G4/.claude/otel-context.json"'
+check "a refused scan file is still kept out of git status (#377)" \
+  '[ -z "$(git -C "$G4" status --porcelain --untracked-files=all)" ]'
+check "a missing --input file is refused with a one-line reason, nothing written (#377)" \
+  '! python3 "$SCRIPT" --input "$TMPD/nope.json" --output "$TMPD/out377.json" 2>"$TMPD/err377" \
+     && test ! -f "$TMPD/out377.json" && [ "$(wc -l < "$TMPD/err377")" -le 1 ] && ! grep -q Traceback "$TMPD/err377"'
+check "stdin still works without --input (#377)" \
+  'python3 "$SCRIPT" --output "$TMPD/out377s.json" < "$TMPD/good.json" >/dev/null && test -f "$TMPD/out377s.json"'
+
+flat() { tr '\n' ' ' < "$1" | tr -s ' '; }
+check "/otel-init Step 4 runs write_context.py with --input .claude/otel-scan.json and no heredoc (#377)" \
+  'awk "/^## Step 4/,/^## Step 5/" commands/otel-init.md | grep -qF -- "--input .claude/otel-scan.json" \
+     && ! grep -qF "<the scanner'"'"'s raw JSON response, verbatim>" commands/otel-init.md'
+check "/otel-init Step 2 passes outputPath .claude/otel-scan.json (#377)" \
+  'awk "/^## Step 2/,/^## Step 3/" commands/otel-init.md | grep -qF "\`outputPath\`: \`.claude/otel-scan.json\`"'
+check "every other command that dispatches the scanner passes outputPath (#377)" \
+  'for f in $(grep -l "repo-context-scanner" commands/*.md); do [ "$f" = commands/otel-init.md ] && continue
+     grep -qF "outputPath" "$f" || { echo "  missing in $f"; exit 1; }; done'
+check "the scanner writes only outputPath, returns a Wrote line, and keeps the inline reply without it (#377)" \
+  'flat agents/repo-context-scanner.md | grep -qF "You write no file but one: \`outputPath\`" \
+     && flat agents/repo-context-scanner.md | grep -qF "Then return only \`Wrote <outputPath>\`" \
+     && flat agents/repo-context-scanner.md | grep -qF "**Without \`outputPath\`,** return ONLY the following JSON object"'
+check "/otel-init ignores the scan file with the cache (#377)" \
+  'grep -qF "append the three specific paths if absent: \`.claude/otel-context.json\`, \`.claude/otel-scan.json\`" <(flat commands/otel-init.md)'
+check "an empty scan, which never reaches write_context.py, removes the scan file too (#377)" \
+  'flat commands/otel-init.md | grep -qF "Delete the scanner'"'"'s reply file too (\`rm -f .claude/otel-scan.json\`, #377)"'
+check "/otel-evaluate --no-cache-write reads and removes the scan file (#377)" \
+  'flat commands/otel-evaluate.md | grep -qF "delete the file (\`rm -f .claude/otel-scan.json\`)"'
+
 # --- --help renders the numbered-list docstring readably (not collapsed run-on prose) ---
 check "--help preserves the docstring's numbered-list line breaks" \
   'python3 "$SCRIPT" --help | grep -qF "2. services going from non-empty to empty"'
