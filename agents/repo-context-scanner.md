@@ -783,7 +783,7 @@ not something a rescan should quietly erase either.
      An empty list is valid: a GitOps or config-only repo may have none of these files. Store
      `[]` and don't pad it with deployment files. `/otel-init` Step 1 treats an in-scope service
      with no identity input under its `rootDir` as always stale, so its `deployment.configFiles`
-     get re-read on every run (#150). The exception is a service whose every matched manifest the
+     would be re-read on every run (#150) unless `extraInputs` below covers it. The exception is a service whose every matched manifest the
      exclude pattern dropped (a test project, #374): it was left out on purpose, so it doesn't
      count as uncovered. Don't add its manifest back to make it covered.
    - `identityFingerprint`: a hash over those files' contents. **This is the SAME lockstep
@@ -815,6 +815,28 @@ not something a rescan should quietly erase either.
      look UP, not at a command you run). **This, not `gitHash`, is what makes a cache stale.**
      Commits that touch only application code cannot change service identity, and re-scanning on
      every commit costs minutes per command for nothing.
+   - `extraInputs` (#374): the files you based each **uncovered** in-scope service on, so the
+     cache need not be re-scanned on every run for it (that was measured at 10-15 minutes and
+     230k-315k tokens). A service is uncovered when no `identityInputs` path other than
+     `CODEOWNERS` is at or under its `rootDir` and it is not the test-project exception above.
+     For each one, add its `deployment.configFiles`; for a service in a repo with no manifest,
+     add the source or config files you detected it from (a `tsconfig.json`, the entry file).
+     Files only, each one existing and not git-ignored, repo-relative with `/`, deduplicated and
+     sorted. Never add a path that is already in `identityInputs`, and nothing for a covered
+     service. `[]` when no service is uncovered. A service you can name no file for stays
+     uncovered, and `/otel-init` re-scans for it every run, as before.
+   - `extraFingerprint`: the SAME fingerprint command as `identityFingerprint` above, fed the
+     `extraInputs` paths in their stored order; `null` when `extraInputs` is `[]`.
+   - `extraDirs`: the distinct parent folders of the `extraInputs` paths, sorted, leaving out the
+     repo root (a root-level file adds no folder: listing the root would mark the cache stale on
+     every new file anywhere). `[]` when there are none.
+   - `extraListingHash`: over the files in `extraDirs`, so that a new manifest next to the
+     stored ones (a new workload) marks the cache stale. `/otel-init` Step 1 recomputes it with
+     this exact command; keep the two identical. `null` when `extraDirs` is `[]` or the repo is
+     not a git repo:
+     ```
+     git ls-files --cached --others --exclude-standard -- <extraDirs...> | bash "<pyRunnerPath>" -c "import sys,hashlib; print(hashlib.sha256('\n'.join(sorted(set(sys.stdin.read().splitlines()))).encode()).hexdigest()[:16])"
+     ```
    - `gitDirty`: `true` if `git status --porcelain` lists any change to a path in
      `identityInputs`; otherwise `false`.
 
@@ -848,7 +870,11 @@ markdown fencing.
     "gitDirty": false,
     "identityFingerprint": "<hash over identityInputs>",
     "identityInputs": ["package.json", "pnpm-workspace.yaml", "go.work", "settings.gradle",
-                       "api/package.json", "api/Dockerfile", "CODEOWNERS"]
+                       "api/package.json", "api/Dockerfile", "CODEOWNERS"],
+    "extraInputs": ["deploy/keycloak/values.yaml"],
+    "extraFingerprint": "<the same hash over extraInputs, or null when it is []>",
+    "extraDirs": ["deploy/keycloak"],
+    "extraListingHash": "<hash over the files in extraDirs, or null>"
   },
   "services": [
     {
