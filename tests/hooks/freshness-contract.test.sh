@@ -61,7 +61,7 @@ fi
 # this rule a repo with zero identity inputs fingerprints the empty set, so both sides are `[]` and
 # the cache reads as current forever, whatever happens to its deployment config.
 if grep -q "is \*\*uncovered\*\* when no \`identityInputs\` path other than" "$INIT" \
-   && grep -q "or \`identityInputs\` is empty, the cache is STALE" "$INIT"; then
+   && tr '\n' ' ' < "$INIT" | tr -s ' ' | grep -qF "\`identityInputs\` and \`extraInputs\` are both empty, the cache is STALE"; then
   echo "PASS: /otel-init Step 1 treats uncovered services / empty identityInputs as stale (#150)"; pass=$((pass+1))
 else
   echo "FAIL: /otel-init Step 1 lost the uncovered-service / empty-identityInputs stale rule (#150)"; fail=$((fail+1))
@@ -259,6 +259,90 @@ if [ "$OLD_HASH" = "$NEW_HASH" ]; then
 else
   echo "FAIL: teeth: python3 fingerprint ($NEW_HASH) diverges from the old sha256sum|cut result ($OLD_HASH) (#225)"; fail=$((fail+1))
 fi
+
+# --- #374 B/C: services the regex cannot see are covered by files the cache names ------------
+# A deployment-only workload, or a service in a repo with no manifest, was uncovered, so the cache
+# was stale on every run (10-15 min, 230k-315k tokens per re-scan in the field). The scanner now
+# stores extraInputs/extraFingerprint/extraDirs/extraListingHash; Step 1 recomputes them. These
+# checks run the documented commands, read out of both files, on real git repos.
+flatf() { tr '\n' ' ' < "$1" | tr -s ' '; }
+LIST_INIT=$(grep -F 'git ls-files --cached --others --exclude-standard -- <extraDirs...>' "$INIT" | sed 's/^ *//')
+LIST_SCAN=$(grep -F 'git ls-files --cached --others --exclude-standard -- <extraDirs...>' "$SCANNER" | sed 's/^ *//')
+FP_INIT=$(grep -F 'git hash-object --stdin-paths | bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh"' "$INIT" | head -1 | sed 's/^ *//')
+if [ -n "$LIST_INIT" ] && [ "${LIST_INIT//\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/py.sh/<pyRunnerPath>}" = "$LIST_SCAN" ]; then
+  echo "PASS: the extraListingHash command is identical in /otel-init Step 1 and the scanner (#374)"; pass=$((pass+1))
+else
+  echo "FAIL: the extraListingHash command differs between /otel-init and the scanner, or is missing (#374)"; fail=$((fail+1))
+fi
+PLUG=$(pwd)
+listing() { # <repo> <dirs...>: the documented command, with the dirs substituted
+  local repo=$1; shift
+  local cmd=${LIST_INIT//\$\{CLAUDE_PLUGIN_ROOT\}/$PLUG}
+  cmd=${cmd/<extraDirs...>/$*}
+  (cd "$repo" && eval "$cmd")
+}
+fingerprint() { # <repo> <paths...>
+  local repo=$1; shift
+  local cmd=${FP_INIT//\$\{CLAUDE_PLUGIN_ROOT\}/$PLUG}
+  (cd "$repo" && printf '%s\n' "$@" | eval "$cmd")
+}
+ck() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
+R=$(mktemp -d); trap 'rm -rf "$R"' EXIT
+
+# B: a GitOps repo, two deployment-only workloads, no identity input at all.
+B="$R/gitops"; mkdir -p "$B/deploy/keycloak" "$B/deploy/grafana" "$B/docs"
+git init -q "$B"
+printf 'replicas: 1\n' > "$B/deploy/keycloak/values.yaml"; printf 'kind: Deployment\n' > "$B/deploy/keycloak/deployment.yaml"
+printf 'replicas: 2\n' > "$B/deploy/grafana/values.yaml"; printf '# ops\n' > "$B/README.md"
+B_IN=$( (cd "$B" && { git ls-files; git ls-files --others --exclude-standard; } | grep -E "$REGEX" || true) )
+ck "the GitOps repo has no identity input, so before #374 B it was stale on every run" '[ -z "$B_IN" ]'
+EXTRA="deploy/grafana/values.yaml deploy/keycloak/deployment.yaml deploy/keycloak/values.yaml"
+DIRS="deploy/grafana deploy/keycloak"
+# shellcheck disable=SC2086
+FP0=$(fingerprint "$B" $EXTRA); LS0=$(listing "$B" $DIRS)
+ck "the stored values recompute identically with nothing changed (the cache stays current)" \
+  '[ ${#FP0} -eq 16 ] && [ ${#LS0} -eq 16 ] && [ "$(fingerprint "$B" $EXTRA)" = "$FP0" ] && [ "$(listing "$B" $DIRS)" = "$LS0" ]'
+printf 'more docs\n' > "$B/docs/runbook.md"; printf '# ops 2\n' > "$B/README.md"
+ck "a new file outside extraDirs, and a root file edit, change neither hash" \
+  '[ "$(fingerprint "$B" $EXTRA)" = "$FP0" ] && [ "$(listing "$B" $DIRS)" = "$LS0" ]'
+printf 'replicas: 3\n' > "$B/deploy/keycloak/values.yaml"
+ck "editing a stored values file changes extraFingerprint (stale)" '[ "$(fingerprint "$B" $EXTRA)" != "$FP0" ]'
+printf 'replicas: 1\n' > "$B/deploy/keycloak/values.yaml"
+printf 'kind: Service\n' > "$B/deploy/keycloak/service.yaml"
+ck "a new manifest next to the stored ones changes extraListingHash (stale)" \
+  '[ "$(fingerprint "$B" $EXTRA)" = "$FP0" ] && [ "$(listing "$B" $DIRS)" != "$LS0" ]'
+rm "$B/deploy/keycloak/service.yaml"
+printf 'deploy/keycloak/service.yaml\n' > "$B/.gitignore"; printf 'x\n' > "$B/deploy/keycloak/service.yaml"
+git -C "$B" add .gitignore >/dev/null; LS0=$(listing "$B" $DIRS)  # .gitignore sits at the root, outside extraDirs
+ck "a git-ignored file next to them does not count" '[ -e "$B/deploy/keycloak/service.yaml" ] && [ "$(listing "$B" $DIRS)" = "$LS0" ]'
+rm "$B/deploy/grafana/values.yaml"
+ck "a removed stored file is detected (Step 1 checks existence first; the listing changes too)" \
+  '[ ! -e "$B/deploy/grafana/values.yaml" ] && [ "$(listing "$B" $DIRS)" != "$LS0" ]'
+
+# C: a TypeScript repo with no manifest; the root folder is never listed.
+C="$R/ts"; mkdir -p "$C/src"; git init -q "$C"
+printf '{}\n' > "$C/tsconfig.json"; printf 'export {}\n' > "$C/src/index.ts"
+FPC=$(fingerprint "$C" src/index.ts tsconfig.json); LSC=$(listing "$C" src)
+printf 'x\n' > "$C/NOTES.md"
+ck "manifest-less repo: a new root-level file does not mark it stale (the root is never in extraDirs)" \
+  '[ "$(fingerprint "$C" src/index.ts tsconfig.json)" = "$FPC" ] && [ "$(listing "$C" src)" = "$LSC" ]'
+printf '{"strict":true}\n' > "$C/tsconfig.json"
+ck "manifest-less repo: editing a stored root file changes extraFingerprint (stale)" \
+  '[ "$(fingerprint "$C" src/index.ts tsconfig.json)" != "$FPC" ]'
+
+# The prose rules on both sides.
+ck "Step 1: extraInputs covers a service (under its rootDir, or one of its deployment.configFiles)" \
+  'flatf "$INIT" | grep -qF "A service is **not** uncovered either when \`freshness.extraInputs\` covers it (#374)"'
+ck "Step 1: a missing extraInputs path, a different extraFingerprint or extraListingHash is STALE" \
+  'flatf "$INIT" | grep -qF "If any \`extraInputs\` path no longer exists, the cache is STALE" \
+   && flatf "$INIT" | grep -qF "Recompute \`extraFingerprint\` with the SAME command as step 4" \
+   && flatf "$INIT" | grep -qF "recompute \`extraListingHash\`. A different value"'
+ck "Step 1 no longer claims re-scanning an uncovered service is cheap" '! grep -qF "Re-scanning such a service is" "$INIT"'
+ck "the scanner stores the four fields, with the root left out of extraDirs" \
+  'for f in extraInputs extraFingerprint extraDirs extraListingHash; do grep -qF "\"$f\":" "$SCANNER" || exit 1; done \
+   && flatf "$SCANNER" | grep -qF "leaving out the repo root"'
+ck "the scanner never adds an identityInputs path or a covered service to extraInputs" \
+  'flatf "$SCANNER" | grep -qF "Never add a path that is already in \`identityInputs\`, and nothing for a covered service"'
 
 echo ""
 echo "Results: $pass passed, $fail failed"

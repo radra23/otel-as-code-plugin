@@ -87,11 +87,34 @@ costs minutes per command for nothing.
    `tests/Api.Tests/Api.Tests.csproj` or `src/Api.WebTests/Api.WebTests.csproj` was left out on
    purpose (#208), not missed. Check it with the same pipeline run without the final
    `grep -vE "$EXCLUDE"`. Don't compare `rootDir` itself against the pattern, because a joined name
-   is excluded for its file name, never its directory. If any in-scope service
-   is uncovered, or `identityInputs` is empty, the cache is STALE. Re-scanning such a service is
-   cheap, since there is little source to read. Don't try to fix this by adding deployment
-   files to `identityInputs`: the regex can't reproduce them, so the sets would never match (#30).
-3. Otherwise recompute the fingerprint over that same list and compare to
+   is excluded for its file name, never its directory. A service is **not** uncovered either when
+   `freshness.extraInputs` covers it (#374): a path in `extraInputs` is at or under its `rootDir`,
+   or is one of its `deployment.configFiles`. If any in-scope service is uncovered, or
+   `identityInputs` and `extraInputs` are both empty, the cache is STALE. Don't try to fix this by
+   adding deployment files to `identityInputs`: the regex can't reproduce them, so the sets would
+   never match (#30). `extraInputs` is the place for them, because nothing rebuilds it.
+3. **Check the files the scanner named for services the regex cannot see (#374).** A
+   deployment-only workload (Kubernetes manifests, Helm values, Terraform) or a service in a repo
+   with no manifest has no identity input. Re-scanning it on every run was measured at 10-15
+   minutes and 230k-315k tokens on the larger field repos, so the scanner stores the files it
+   based each such service on in `freshness.extraInputs`, with `freshness.extraFingerprint` over
+   them, and the folders holding them in `freshness.extraDirs`, with `freshness.extraListingHash`
+   over the files in those folders. The list comes from the cache, never from a regex, so the two
+   sides cannot disagree the way #30 did. When `extraInputs` is non-empty:
+   - If any `extraInputs` path no longer exists, the cache is STALE (`<path> removed`).
+   - Recompute `extraFingerprint` with the SAME command as step 4, fed the `extraInputs` paths in
+     their stored order. A different value means the cache is STALE (deployment config changed).
+   - When `extraDirs` is non-empty, recompute `extraListingHash`. A different value means a file
+     was added or removed next to the deployment config, perhaps a new workload: STALE.
+     ```
+     git ls-files --cached --others --exclude-standard -- <extraDirs...> | bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" -c "import sys,hashlib; print(hashlib.sha256('\n'.join(sorted(set(sys.stdin.read().splitlines()))).encode()).hexdigest()[:16])"
+     ```
+   - Outside a git repo there is no listing to compare: treat a cache with `extraInputs` as STALE.
+
+   What this does not see: a new deployment-only workload in a folder that holds none of the
+   stored files. It is picked up at the next re-scan, which any identity-input change triggers,
+   and `/otel-init` run after deleting the cache forces one.
+4. Otherwise recompute the fingerprint over that same list and compare to
    `freshness.identityFingerprint`. **The definition is shell-neutral (#225): SHA-256 over the
    raw bytes `git hash-object` printed for the path list (one blob hash per line, in the SAME
    order the paths were given), truncated to the first 16 hex characters.** `sha256sum` and `cut`
@@ -123,15 +146,15 @@ costs minutes per command for nothing.
    parity; if this command text legitimately changes, update both copies in the same commit.
    If the recomputed fingerprint differs from the stored one, the cache is STALE (a manifest
    changed). If it matches, the cache is CURRENT even when `HEAD` has moved.
-4. If this is not a git repo (`git rev-parse` fails), fall back to the same `python3` hash over
+5. If this is not a git repo (`git rev-parse` fails), fall back to the same `python3` hash over
    the paths' own file contents (read and concatenate each file's bytes, in the same sorted
    order, then SHA-256 and truncate to 16 hex characters — there is no git blob to hash without a
    repo); if that also fails, treat the cache as stale.
 
 - If CURRENT: print "✓ Context cache is current (identity: <fingerprint>)" and skip to Step 4.
 - If STALE: print "↻ Context cache is stale (<reason: new/removed manifest <path> | <path>
-  changed | service <id> has no identity manifest, so its deployment config is always
-  re-checked>) — re-scanning, confirmed answers preserved..." and continue to Step 2.
+  changed | service <id> has no identity manifest and no stored extraInputs | deployment config
+  changed | <path> removed | files added or removed next to the deployment config>) — re-scanning, confirmed answers preserved..." and continue to Step 2.
 
 ## Step 2: Invoke repo-context-scanner
 
