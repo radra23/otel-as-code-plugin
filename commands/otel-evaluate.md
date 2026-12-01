@@ -80,6 +80,17 @@ alternatives alone silently miss a fully-instrumented .NET service and the comma
   "cache reported no instrumentation but `api/src/tracing.ts` exists; auditing from disk" —
   refresh `existingOtel` for that service, and continue.
 
+Verify the other direction too (#371). For every service whose cache says it HAS OTel (any of the
+three flags `true`), check that at least one of its `existingOtel.bootstrapFiles` exists on disk.
+If none does and the manifest grep above finds no OTel dependency for that service, the cache is
+wrong in the other direction: a `recorded-by-command` entry outlived its files (instrumented on a
+branch that is not checked out, or the files were deleted). Say so — "cache reported
+instrumentation for <service> but none of `<bootstrapFiles>` exists; treating it as
+uninstrumented" — set its three flags to `false` and its `bootstrapFiles` to `[]` for the rest of
+this run (and in the cache, unless `--no-cache-write`), then apply the check above with the
+corrected flags. If some files exist, keep only those that do. Step 2 never reads a path this
+check did not find.
+
 ## Step 2: Collect existing OTel files
 
 Build the read list in this order. **`sdkPackages` is not part of it**: it holds npm/PyPI

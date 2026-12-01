@@ -62,9 +62,14 @@ file when the cache is written. When `priorContext` is supplied:
 
 **Scanner-owned (the `scanner` lists) — always overwrite with what you just read from disk.**
 These are facts about the repo, and a fresh read is by definition more current. One exception:
-`services[].existingOtel.*` — when the prior entry is marked `"source": "recorded-by-command"` and
-you found no OTel on disk for that service, keep the prior entry and note the disagreement in
-`derived.notes`. `services[].derived.*` follows "Facts vs judgements" below.
+`services[].existingOtel.*` — when the prior entry is marked `"source": "recorded-by-command"`,
+you found no OTel on disk for that service, AND at least one of the prior entry's `bootstrapFiles`
+still exists, keep the prior entry and note the disagreement in `derived.notes`. When none of its
+`bootstrapFiles` exist any more, the entry has expired (#371: `/otel-instrument` ran on a branch
+that was never merged, and the checkout no longer has the files): write what you found on disk,
+and add a `derived.notes` line naming the vanished `bootstrapFiles` and saying the recorded entry
+was dropped. Never keep an entry whose every bootstrap file is gone: later commands read those
+paths. `services[].derived.*` follows "Facts vs judgements" below.
 
 **User-owned (the `user` lists) — carry over from `priorContext` verbatim;
 NEVER reset to null or `[]`.** These exist only because a human answered a question:
