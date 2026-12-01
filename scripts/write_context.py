@@ -44,8 +44,15 @@ applies everywhere else (instrumentation-gen's "emitting wrong code is worse tha
 none"). The file is written to a temp file beside the cache and renamed over it, so an
 interrupted write (Ctrl-C, a full disk, a killed session) leaves the old cache whole.
 
+The scanner's reply is read from --input, the file the scanner wrote it to (#377), or from stdin.
+A reply of 50-70 KB is larger than a subagent can hand back to the command that dispatched it, and
+a command copying the reply into a heredoc retypes it, which is where fields get dropped. With
+--input, nothing passes through the command: the file is added to .git/info/exclude when git does
+not ignore it (it lives in .claude/ beside the cache), and it is deleted after a successful write.
+A refused write leaves it in place, so the reason can be read against it.
+
 Usage:
-    <scanner JSON on stdin> | python3 scripts/write_context.py \\
+    python3 scripts/write_context.py --input .claude/otel-scan.json \\
         --output .claude/otel-context.json \\
         [--existing .claude/otel-context.json] \\
         [--plugin-root /path/to/plugin] \\
@@ -345,6 +352,7 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--input", help="File holding the scanner's reply (default: stdin)")
     parser.add_argument("--output", required=True, help="Path to write .claude/otel-context.json to")
     parser.add_argument("--existing", help="Path to the existing cache, if any, for merge-safety checks")
     parser.add_argument("--plugin-root", help="${CLAUDE_PLUGIN_ROOT}, to verify pluginVersion against")
@@ -352,21 +360,37 @@ def main():
                          help="Allow services to go from non-empty to empty (confirm with the user first)")
     args = parser.parse_args()
 
-    raw = sys.stdin.read().strip()
+    src = "stdin"
+    if args.input:
+        src = f"--input {args.input}"
+        try:
+            with open(args.input, encoding="utf-8") as f:
+                raw = f.read().strip()
+        except (OSError, UnicodeDecodeError) as e:
+            fail(f"could not read {src}: {e} -- nothing written. The scanner did not write its "
+                 f"reply there; re-dispatch it rather than writing the file by hand.")
+        try:
+            ignored = ensure_ignored(args.input)
+        except OSError as e:
+            ignored = f"WARN: could not add {args.input} to .git/info/exclude: {e}"
+        if ignored:
+            print(ignored)
+    else:
+        raw = sys.stdin.read().strip()
     # The scanner's reply is the JSON object, then, when it merged a prior cache, one line naming
     # what it carried over (agents/repo-context-scanner.md, Output). Parse the object and keep
     # that line as a note (#368: a whole-input parse refused every refresh of an existing cache).
     try:
         new, end = json.JSONDecoder().raw_decode(raw)
     except json.JSONDecodeError as e:
-        fail(f"stdin is not valid JSON ({e}) -- nothing written. This is exactly the failure mode "
+        fail(f"{src} is not valid JSON ({e}) -- nothing written. This is exactly the failure mode "
              f"this script exists to catch before it reaches disk.")
     trailer = raw[end:].strip()
     if trailer[:1] in ("{", "[", "`"):
-        fail("stdin holds more after the context object than the scanner's one-line merge note "
+        fail(f"{src} holds more after the context object than the scanner's one-line merge note "
              "-- nothing written. Pass the JSON object alone, or followed by that line.")
 
-    check_shape(new, "stdin")
+    check_shape(new, src)
     if not isinstance(new.get("services"), list):
         fail("'services' is missing or not a list -- not a valid context object.")
     if "schemaVersion" not in new:
@@ -407,6 +431,11 @@ def main():
     print(f"OK: wrote {args.output} ({len(new.get('services', []))} service(s))")
     if trailer:
         print(f"NOTE: {trailer}")
+    if args.input:
+        try:
+            os.remove(args.input)
+        except OSError as e:
+            print(f"WARN: could not remove {args.input} after the write: {e}")
     try:
         ignored = ensure_ignored(args.output)
     except OSError as e:  # the cache is written; an ignore rule that could not be added is a warning

@@ -8,7 +8,8 @@ tools: Read, Grep, Glob, Bash
 
 You are a repository analysis agent. Your job is to read files in a repository
 and return a structured JSON object describing the services, languages, runtimes,
-frameworks, existing OTel coverage, and team ownership. You do NOT write any files.
+frameworks, existing OTel coverage, and team ownership. You write no file but one: `outputPath`,
+when the command passes it (see Output). No helper scripts, no scratch copies, nowhere else.
 
 ## Input
 
@@ -47,6 +48,9 @@ frameworks, existing OTel coverage, and team ownership. You do NOT write any fil
   starts (on Windows `python3` is often the Microsoft Store stub, #367). Run the fingerprint below
   through it. If it was not provided, use `python3` if `python3 -c pass` succeeds, else `python`,
   and say which in `derived.notes`.
+- `outputPath` (optional) — a path, normally `.claude/otel-scan.json`, to write your reply to
+  instead of returning it (#377). A reply of 50-70 KB is larger than a subagent can hand back, and
+  the command used to retype the JSON into its next step. See Output for how to write it.
 - `priorContext` (optional) — the existing `.claude/otel-context.json`, when one is on disk.
   You MUST merge it per the ownership contract below. **A re-scan that returns
   `businessAttrs: []` and `confirmedAt: null` over a cache that had them destroys work the
@@ -816,7 +820,23 @@ not something a rescan should quietly erase either.
 
 ## Output
 
-Return ONLY the following JSON object. No explanation, no preamble, no markdown fencing.
+**With `outputPath` (#377),** write your reply to that file with ONE Bash command, a quoted heredoc
+whose delimiter cannot occur in the JSON, from the repo root:
+
+```bash
+cat > "<outputPath>" <<'OTEL_AS_CODE_CONTEXT_EOF'
+<the JSON object below, then the merge line when there is one>
+OTEL_AS_CODE_CONTEXT_EOF
+```
+
+Then return only `Wrote <outputPath>`, followed by the merge line when there is one. The file holds
+exactly what the reply would have held: the JSON object, then that line. Never write the JSON in
+pieces, through a script you write, or to any other path (a scanner that once wrote `build.py`,
+`out.json` and `out.min.json` beside the command broke the one-file rule). The command passes the
+file to `scripts/write_context.py --input`, which deletes it after a successful write.
+
+**Without `outputPath`,** return ONLY the following JSON object. No explanation, no preamble, no
+markdown fencing.
 
 ```json
 {
@@ -921,4 +941,5 @@ Do not make up values. Only report what you can confirm from the files.
 
 When `priorContext` was supplied, add one line to your response after the JSON naming what you
 carried over, e.g. `Merged prior cache: kept 4 confirmed business attributes, namespace
-com.sage, 1 resolved conflict.` This is the only text allowed alongside the JSON.
+com.sage, 1 resolved conflict.` This is the only text allowed alongside the JSON (and, with
+`outputPath`, the `Wrote` line in your reply).

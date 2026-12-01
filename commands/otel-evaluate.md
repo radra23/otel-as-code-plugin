@@ -25,15 +25,16 @@ Check `.claude/otel-context.json`. Apply the freshness rule from `/otel-init` St
 (the output of `date -u +%Y-%m-%dT%H:%M:%SZ`), `pluginVersion` (the `version` field from
 `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`), `contextSchemaPath`
 (`${CLAUDE_PLUGIN_ROOT}/scripts/context-schema.json`, the ownership list it merges by), and
-`pyRunnerPath` (`${CLAUDE_PLUGIN_ROOT}/scripts/py.sh`, the Python it hashes the fingerprint with)**.
+`pyRunnerPath` (`${CLAUDE_PLUGIN_ROOT}/scripts/py.sh`, the Python it hashes the fingerprint with) and `outputPath` (`.claude/otel-scan.json`, the file it writes its reply to, #377)**.
 
 **Without `--no-cache-write`:** write what the scanner returns via `scripts/write_context.py`,
 exactly as `/otel-init` Step 4 does (#211) — never by transcribing the JSON into a `Write` call. A
 refresh is a merge, never a replace (see the cache ownership contract in
 `agents/repo-context-scanner.md`).
 
-**With `--no-cache-write` (#212):** keep the scanner's JSON in context for the rest of this run
-and skip `write_context.py` entirely — `.claude/otel-context.json` is left exactly as it was
+**With `--no-cache-write` (#212):** `Read` the scanner's `.claude/otel-scan.json` (#377), keep that
+JSON in context for the rest of this run, delete the file (`rm -f .claude/otel-scan.json`), and
+skip `write_context.py` entirely — `.claude/otel-context.json` is left exactly as it was
 found (absent stays absent; present and stale stays stale on disk, even though this run audits
 the fresh in-memory result). Every later step in this command reads from the in-memory result,
 not from disk, so this does not change what gets audited or printed — only whether anything
