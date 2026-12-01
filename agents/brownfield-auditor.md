@@ -577,4 +577,57 @@ line than an invented warning. Separate findings you confirmed from ones you cou
 separate latent exposures (reachable only under a supported but currently unset config) from
 live ones.
 
+### The write-back block (#373)
+
+End the report with ONE fenced block tagged `otel-writeback`: a JSON array with an entry for every
+finding that changes what the cache says, and for every cached judgement you re-checked. This is
+what `/otel-evaluate` Step 5 applies to the cache, with `scripts/apply_audit.py`; the prose above
+is for the reader. A finding you report but leave out of the block is never written back, and the
+next audit cannot re-check it. Each entry:
+
+- `id` — the finding's stable ID (without the `<serviceId>:` prefix); `service` — the service's
+  `id` from the cache.
+- `status` — the finding's status, as above. **A finding you promoted from a cached
+  `derived.notes` entry is `new`**, with that note in `replaces`: it is a new finding, not a
+  confirmation of the note (#373: promoted notes labelled `confirmed` were never written).
+- `target` — the cache list it lives in, whatever its category: `conformanceIssues` for `CV`
+  findings and for any cached `conformanceIssues` entry you are retiring, whatever it is about;
+  `highCardinalityAttributes` for `CR`; `notes` for a cached note you refute or correct; `none`
+  for a finding with no cache field (`SC`, `PI`, `CD`, `SH`, `WR`, `CF`, `MB`, `EX`, when they do
+  not retire a cached entry).
+- `match` — for `corrected` and `refuted`, the cached entry exactly as it appears in
+  `cachedJudgements`: `{"file", "violation"}` (add `"line"` only to tell two apart) for
+  `conformanceIssues`, the bare attribute key, or the note's full text.
+- `value` — for `new` and `corrected`, the entry as it should read: `{"file", "line",
+  "violation", "severity"}` with this report's severity (it is mapped to the cache's
+  `error`/`warning`), the bare attribute key, or the note's text.
+- `replaces` — `[{"target", "match"}, ...]`, cached entries this finding supersedes; they are
+  removed when it is written. **A split** (one cached entry that is really several findings) is
+  one `new` entry per finding, each naming the old entry in `replaces`.
+- `reason` — for `refuted`. **A category move** (a cached `conformanceIssues` entry that is
+  really a `CF`, `PI` or other finding) is `refuted` with `"reason": "recategorised:<CAT>"`, and
+  the finding it became gets its own entry. The cached entry is kept, marked refuted, as history.
+
+A `confirmed` entry writes nothing, but list it: it records that the judgement was re-checked.
+Write the JSON on its own, with no comments, and keep every `match` byte for byte as cached; an
+entry whose match is not found in the cache is skipped, never guessed at. For the example report
+above:
+
+```otel-writeback
+[
+  {"id": "CV-tracing12-servicename", "service": "api", "status": "new", "target": "conformanceIssues",
+   "value": {"file": "tracing.js", "line": 12, "violation": "service.name set as span attribute; must be a Resource attribute", "severity": "HIGH"}},
+  {"id": "CR-dtlbot103-userid", "service": "api", "status": "new", "target": "highCardinalityAttributes", "value": "user.id"},
+  {"id": "CF-config8-reactappotelotlpendpoint", "service": "api", "status": "new", "target": "none"},
+  {"id": "CV-logger30-exceptionmessage", "service": "api", "status": "refuted", "target": "conformanceIssues",
+   "match": {"file": "logger.js", "violation": "exception.message set as a log-record attribute"},
+   "reason": "the prescribed representation for the logs signal"},
+  {"id": "CF-otelexporterotlpendpoint", "service": "api", "status": "refuted", "target": "conformanceIssues",
+   "match": {"file": "deploy/api.yaml", "violation": "exports telemetry with no configured OTLP endpoint"},
+   "reason": "recategorised:CF"},
+  {"id": "WR-discovery0-routes", "service": "api", "status": "corrected", "target": "notes",
+   "match": "18 route registrations found", "value": "22 route registrations: 12 in discovery.ts, 10 in routes.ts"}
+]
+```
+
 Do not write any files. Do not apply any fixes. This is a read-only audit.

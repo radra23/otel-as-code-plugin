@@ -317,44 +317,43 @@ already been printed from the in-memory result; writing the findings back would 
 filesystem write this flag exists to prevent, including on a repo where `.claude/otel-context.json`
 did not exist before this run.
 
-**Without the flag: write the audit's findings back into the cache — not only its refutations.**
-The auditor's
-report distinguishes `refuted` / `corrected` / `confirmed` / `new` (see
-`agents/brownfield-auditor.md`'s Output Format) for exactly this reason, but only `refuted` was
-ever applied here: a `new` finding — one the scanner's own heuristics never caught (an unprefixed
-custom attribute its naming rule can't see; a cardinality risk from where a value comes from
-rather than its name) — was reported and then dropped on the floor, leaving `services[i].derived`
-saying there was nothing even moments after the audit named it (#214, #193). Apply all four
-statuses, scoped to `CV` (semconv violation) and `CR` (cardinality risk) findings — the other
-categories (`SC`, `PI`, `CD`, `SH`, `WR`, `CF`, `MB`) have no `derived.*` field to land in yet:
+**Without the flag: write the audit's findings back into the cache, mechanically (#373).** The
+auditor ends its report with an `otel-writeback` block (see `agents/brownfield-auditor.md`, "The
+write-back block"). Apply it with `scripts/apply_audit.py`; never edit the cache by reading
+statuses out of the prose. That is how write-back used to work, and across 9 field audits it
+dropped notes promoted to findings, splits, category moves, refuted notes, and entries outside
+`CV`/`CR` (#214, #373). The rules now live in the script, keyed on each entry's `target`:
+`new` adds an entry (`"source": "auditor"` on a `conformanceIssues` one), `corrected` updates the
+match in place, `refuted` marks a `conformanceIssues` entry `"refuted": true` with `refutedAt` and
+`reason` and never deletes it (#226: it is the record that the claim was considered; a refuted
+entry is excluded from every count and shown only in the auditor's "Cached judgements re-checked"
+block) and removes a refuted attribute key or note, and `replaces` removes the entries a split
+or a promotion supersedes. Pipe the block, copied verbatim, to the script, then write its output
+through `write_context.py` with `--edit` (the cache keeps its scan's `scannedAt` and
+`pluginVersion`):
 
-- `refuted` on a **`CV`** (conformanceIssues) finding — **set `"refuted": true` and
-  `"refutedAt": "<the real date -u output>"` on the matching entry; do NOT delete it (#226).**
-  Deleting it drops the only record that this claim was ever considered — the next scanner
-  rescan has nothing to carry forward (see the scanner's own carry-forward rule in
-  `agents/repo-context-scanner.md`), and the next audit has nothing in `cachedJudgements` to
-  re-confirm, so the same false claim can resurface with no memory it was already settled. A
-  `refuted: true` entry is EXCLUDED from any "how many conformance issues" count or warning
-  surfaced elsewhere (it is retained history, not an active finding) — only `brownfield-auditor`'s
-  "Cached judgements re-checked" block ever renders it, never as a live finding.
-- `refuted` on a **`CR`** (highCardinalityAttributes) finding — remove the key from the list
-  (unchanged): this list is bare attribute-name strings, not objects, so there is no per-entry
-  shape to attach a retained refutation to without a larger schema change this issue does not
-  need; a cardinality false-positive is cheap to re-derive fresh on the next scan if it recurs.
-- `new` — add it. A `CV` finding appends to `conformanceIssues`: `file`, `line`, `violation`,
-  `severity`, and `"source": "auditor"` (see the cache ownership contract in
-  `agents/repo-context-scanner.md` — this is how a reader tells it apart from a scanner-found
-  entry). A `CR` finding appends the bare attribute key (e.g. `user.id`, not the whole sentence)
-  to `highCardinalityAttributes` if not already present. Dedup `conformanceIssues` by
-  `(file, violation)` and `highCardinalityAttributes` by the key itself — never add the same
-  entry twice across a scanner-sourced and an auditor-sourced finding.
-- `corrected` — update the matching entry's `violation`/`line` in place; do not duplicate it.
-- `confirmed` — no write needed; the entry is already correct in the cache.
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/apply_audit.py" \
+  --cache .claude/otel-context.json --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  --out .claude/otel-scan.json <<'OTEL_AS_CODE_WRITEBACK_EOF'
+<the otel-writeback block's JSON array, verbatim>
+OTEL_AS_CODE_WRITEBACK_EOF
+```
 
-Run `date -u +%Y-%m-%dT%H:%M:%SZ` and set that service's `derived.derivedAt` to it whenever you
-write anything above, so a later command can tell this judgement reflects THIS audit, not the
-last scan. Skip the cache write entirely if the auditor returned no `new`/`refuted`/`corrected`
-`CV`/`CR` findings — printing the report is enough when nothing changed.
+It prints one line per entry (`APPLIED`, `SKIP`, or `WARN` for an entry whose `match` is not in
+the cache, which is skipped rather than guessed at) and then `OK`. Show the `WARN` lines to the
+user. When it says `nothing to write`, stop: printing the report is enough. Otherwise:
+
+```bash
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/write_context.py" \
+  --input .claude/otel-scan.json --output .claude/otel-context.json \
+  --existing .claude/otel-context.json --edit
+```
+
+If the report has no `otel-writeback` block, write nothing and say so ("the audit returned no
+write-back block; the cache was not updated"), rather than deriving one from the prose. If the
+script refuses the block (malformed JSON, an unknown status or target), show its one-line reason
+and leave the cache as it is.
 
 ## Step 6: Offer next steps (but do NOT apply them)
 

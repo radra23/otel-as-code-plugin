@@ -56,7 +56,12 @@ Usage:
         --output .claude/otel-context.json \\
         [--existing .claude/otel-context.json] \\
         [--plugin-root /path/to/plugin] \\
+        [--edit] \\
         [--allow-empty-services]
+
+--edit marks a change to --existing that is not a new scan (#373: the audit write-back): the
+cache keeps its scan's scannedAt and pluginVersion, so they must equal the existing cache's
+values rather than pass the clock and installed-version checks.
 """
 import argparse
 import json
@@ -356,6 +361,9 @@ def main():
     parser.add_argument("--output", required=True, help="Path to write .claude/otel-context.json to")
     parser.add_argument("--existing", help="Path to the existing cache, if any, for merge-safety checks")
     parser.add_argument("--plugin-root", help="${CLAUDE_PLUGIN_ROOT}, to verify pluginVersion against")
+    parser.add_argument("--edit", action="store_true",
+                        help="An edit of --existing, not a new scan: scannedAt and pluginVersion must "
+                             "equal the existing cache's instead of now and the installed version")
     parser.add_argument("--allow-empty-services", action="store_true",
                          help="Allow services to go from non-empty to empty (confirm with the user first)")
     args = parser.parse_args()
@@ -397,10 +405,6 @@ def main():
         fail("'schemaVersion' is missing -- not a valid context object.")
     check_types(new)
 
-    check_scanned_at(new)
-    check_plugin_version(new, args.plugin_root)
-    check_business_attrs_confirmed(new)
-
     old = None
     if args.existing:
         try:
@@ -416,6 +420,21 @@ def main():
                  f"cache that can't actually be read; fix or remove it first.")
         if old is not None:
             check_shape(old, f"--existing {args.existing}")
+
+    if args.edit:
+        # /otel-evaluate's audit write-back (#373) and /otel-enrich's callSite edit change a few
+        # judgements in a cache scanned earlier; they do not re-scan, so the stamps stay those of
+        # the scan, which may be days old. The #202/#177 checks are for a NEW scan's stamps.
+        if old is None:
+            fail("--edit needs --existing pointing at the cache being edited -- nothing written.")
+        for key in ("scannedAt", "pluginVersion"):
+            if new.get(key) != old.get(key):
+                fail(f"--edit: {key} {new.get(key)!r} differs from the existing cache's "
+                     f"{old.get(key)!r}; an edit keeps the scan's stamps -- nothing written.")
+    else:
+        check_scanned_at(new)
+        check_plugin_version(new, args.plugin_root)
+    check_business_attrs_confirmed(new)
 
     if old is not None:
         check_top_level_user_owned(old, new)
