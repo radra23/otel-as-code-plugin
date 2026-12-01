@@ -307,6 +307,10 @@ directory** — the directory rule itself has to change:
 - If there is no blanket rule in the target file, append the two specific paths if absent:
   `.claude/otel-context.json` and `.claude/.otel-force`.
 - Do NOT add `.claude/otel-services.json` to either file — users should commit the service map.
+- `write_context.py` has already added `/.claude/otel-context.json` to `.git/info/exclude` if git
+  did not ignore it (#376: every command writes the cache, and a repo that never ran `/otel-init`
+  was left with an untracked file). That rule is local and harmless beside the `.gitignore` one:
+  add the `.gitignore` rule anyway, so other clones ignore the cache too.
 
 ## Step 5: Show recommended next steps
 

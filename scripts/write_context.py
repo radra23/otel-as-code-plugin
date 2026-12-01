@@ -30,6 +30,11 @@ actual write, and enforces in code the rules a transcription can't reliably chec
      confidence written as the string "0.9", or inScope as "false" (truthy), is refused rather
      than handed to every command that reads the cache.
 
+After a successful write, a cache path git does not ignore is added to .git/info/exclude and the
+script prints a NOTE saying so (#376): every command writes the cache, only /otel-init adds the
+.gitignore rules, and an untracked cache could be swept into an unrelated commit. A tracked cache
+gets a WARN instead; outside a git work tree nothing happens.
+
 Exit 0 and a written file on success. Exit 1 with a one-line reason and NOTHING written on any
 safety-rule failure, including an I/O or parse error encountered while enforcing a rule, or an
 input (stdin or --existing) that is not a context object of the expected shape --
@@ -49,6 +54,7 @@ Usage:
 import argparse
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone, timedelta
@@ -298,6 +304,43 @@ def check_business_attrs_confirmed(new):
              f"/otel-business-attrs -- nothing written.")
 
 
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+
+
+def ensure_ignored(path):
+    """Keep the cache out of `git status` (#376). /otel-init Step 4 adds the ignore rules, but the
+    other commands write the cache too, and a repo that never ran /otel-init got an untracked file
+    a later `git add -A` could sweep into an unrelated commit. A path git does not ignore yet is
+    added to .git/info/exclude, which is never tracked (what `/otel-init --local-ignore` writes);
+    the tracked .gitignore is left to /otel-init. Returns the line to print, or None."""
+    target = os.path.realpath(path)
+    cwd = os.path.dirname(target)
+    try:
+        top = git(cwd, "rev-parse", "--show-toplevel")
+    except OSError:
+        return None  # no git on PATH: nothing to keep out of
+    if top.returncode != 0:
+        return None  # not inside a work tree
+    if git(cwd, "ls-files", "--error-unmatch", "--", target).returncode == 0:
+        return (f"WARN: {path} is tracked by git, so no ignore rule applies to it; "
+                f"`git rm --cached {path}` stops tracking it.")
+    if git(cwd, "check-ignore", "-q", "--", target).returncode == 0:
+        return None
+    rel = os.path.relpath(target, os.path.realpath(top.stdout.strip())).replace(os.sep, "/")
+    exclude = os.path.join(cwd, git(cwd, "rev-parse", "--git-path", "info/exclude").stdout.strip())
+    os.makedirs(os.path.dirname(exclude), exist_ok=True)
+    try:
+        with open(exclude, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = ""
+    with open(exclude, "a", encoding="utf-8") as f:
+        f.write(("" if text.endswith("\n") or not text else "\n") + f"/{rel}\n")
+    return (f"NOTE: git did not ignore {path}, so /{rel} was added to .git/info/exclude "
+            f"(untracked, local to this clone).")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -364,6 +407,12 @@ def main():
     print(f"OK: wrote {args.output} ({len(new.get('services', []))} service(s))")
     if trailer:
         print(f"NOTE: {trailer}")
+    try:
+        ignored = ensure_ignored(args.output)
+    except OSError as e:  # the cache is written; an ignore rule that could not be added is a warning
+        ignored = f"WARN: could not add {args.output} to .git/info/exclude: {e}"
+    if ignored:
+        print(ignored)
 
 
 if __name__ == "__main__":
