@@ -392,6 +392,19 @@ collide two unrelated findings onto the same ID; nothing downstream parses a fix
 there is no reason to shorten it) — so two readers (or two runs) always land on the same string:
 1. Take the finding's basename: the file's basename with its last extension removed, lowercased,
    non-alphanumeric characters stripped.
+   **When two files give the same basename (#375)**, step 1 alone is not unique:
+   per-environment values files (`environments/int/values/app.yaml`,
+   `environments/sbx/values/app.yaml`) or Python packages' `__init__.py` files reached the same
+   ID for different files, and `/otel-instrument --fix <id>` could not tell which was meant. If
+   another file in the list you were given, or another file one of your findings is anchored to,
+   gives the same step-1 result, put this file's parent directories in front of it, nearest
+   first, each lowercased with non-alphanumeric characters stripped. Add one directory at a time
+   and stop as soon as no other such file shares the prefix plus basename. Directories shared by
+   all of them never separate the files, so you keep adding until one differs:
+   `environments/int/values/app.yaml` beside `environments/sbx/values/app.yaml` gives
+   `valuesapp` for both, then `intvaluesapp` and `sbxvaluesapp`. `api/orders/__init__.py` beside
+   `api/users/__init__.py` gives `ordersinit` and `usersinit`. A basename no other file shares
+   keeps the step-1 result unchanged.
 2. Append the line number if the finding is anchored to one, else `0`.
 3. Append `-` and the finding's distinguishing keyword, in full: the attribute name, the config
    var, or the package's last dotted segment — whichever is what actually makes this finding

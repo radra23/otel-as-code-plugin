@@ -77,6 +77,44 @@ assert computed == shown_id, f\"computed {computed!r} != doc'"'"'s own shown id 
 print(\"ok\")
 "'
 
+# #375: files that share a basename take parent directories, nearest first, until unique. Teeth:
+# implement the rule and require it to give the doc's own examples and distinct IDs for the two
+# real collision shapes (per-environment values files; __init__.py).
+check "auditor disambiguates files that share a basename by their parent directories (#375)" \
+  'grep -qF "When two files give the same basename (#375)" "$AUDITOR"'
+check "teeth: the #375 rule gives the doc's own examples and distinct IDs for both collision shapes" \
+  'python3 -c "
+import re
+text = re.sub(r\"\s+\", \" \", open(\"$AUDITOR\").read())
+strip = lambda s: re.sub(r\"[^a-z0-9]\", \"\", s.lower())
+def ids(paths):
+    out = {}
+    for p in paths:
+        parts = p.split(\"/\")
+        base = strip(parts[-1].rsplit(\".\", 1)[0])
+        dirs = [strip(d) for d in parts[:-1]][::-1]
+        others = [q for q in paths if q != p and strip(q.split(\"/\")[-1].rsplit(\".\", 1)[0]) == base]
+        def key(q, n):
+            qd = [strip(d) for d in q.split(\"/\")[:-1]][::-1]
+            return \"\".join(reversed(qd[:n]))
+        n = 0
+        while others and any(key(q, n) == \"\".join(reversed(dirs[:n])) for q in others) and n < len(dirs):
+            n += 1
+        out[p] = \"\".join(reversed(dirs[:n])) + base
+    return out
+vals = [\"environments/int/values/app.yaml\", \"environments/pre-prod/values/app.yaml\", \"environments/sbx/values/app.yaml\", \"src/tracing.js\"]
+got = ids(vals)
+assert got[\"environments/int/values/app.yaml\"] == \"intvaluesapp\", got
+assert got[\"environments/pre-prod/values/app.yaml\"] == \"preprodvaluesapp\", got
+assert got[\"src/tracing.js\"] == \"tracing\", got
+assert len(set(got.values())) == len(vals), got
+init = ids([\"api/orders/__init__.py\", \"api/users/__init__.py\"])
+assert sorted(init.values()) == [\"ordersinit\", \"usersinit\"], init
+for shown in (\"\`intvaluesapp\` and \`sbxvaluesapp\`\", \"\`ordersinit\` and \`usersinit\`\"):
+    assert shown in text, shown
+print(\"ok\")
+"'
+
 # --- item 2: cardinality tier -> severity mapping ---
 check "auditor maps semconv-discipline error/warning cardinality tiers onto HIGH/MEDIUM" \
   'grep -qF "Cardinality tier → severity mapping (#226)" "$AUDITOR" \
