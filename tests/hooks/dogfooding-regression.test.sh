@@ -1296,7 +1296,7 @@ check "#184 main() wires dotnet_pins into the report, not just defines it" \
 check "#184 the module docstring lists .NET alongside the other ecosystems it checks" \
   'grep -qF ".NET OTel SDK packages" "$DRIFTPY"'
 check "#184 no .NET pin location still reads the stale 1.18.0" \
-  '! grep -q "1\.18\.0" agents/instrumentation-gen.md tests/snapshots/instrument/dotnet/checkout-api.csproj'
+  '! grep -E "OpenTelemetry\.[A-Za-z.]+.*1\.18\.0" agents/instrumentation-gen.md tests/snapshots/instrument/dotnet/checkout-api.csproj'
 check "#184 the .NET pins agree between the generator and its golden for each package, in lockstep" \
   'python3 -c "
 import re

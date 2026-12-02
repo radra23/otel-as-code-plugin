@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-OTELCOL_VERSION="${OTELCOL_VERSION:-0.165.0}"
+OTELCOL_VERSION="${OTELCOL_VERSION:-0.166.0}"
 OTELCOL_BIN="${OTELCOL_BIN:-/tmp/otelcol-contrib}"
 CONFIG="tests/snapshots/collector/otelcol-agent.yaml.snap"
 # --public variant (#107): adds the bearertokenauth extension + receiver auth for an
@@ -162,11 +162,11 @@ if ! binary_version_ok; then
   # HTTPS from the canonical GitHub release URL, cross-checked with both `sha256sum` and
   # python3's hashlib, and matched against that asset's published `.sha256` file. Source
   # release:
-  # https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.165.0
+  # https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.166.0
   case "$key" in
-    linux_amd64)  expected_sha="bd6e73d94bf3359ad6fac25529a8ee308adb9b0b8a0e8af034ed3891fbe5aa33" ;;
-    darwin_arm64) expected_sha="f9a0ed310e9beeb0fabca9d9c24bd0d3467f6339e3207710dbd66a6adf1298f6" ;;
-    darwin_amd64) expected_sha="7d14e5c14bcb930d55f2bd5d3fbb3734be5fd2889698488e65e488efda5473c9" ;;
+    linux_amd64)  expected_sha="928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391" ;;
+    darwin_arm64) expected_sha="b7d9e47c0a09572eebc314ddebcea8773608bd3910d06164c57eb46bbc09adad" ;;
+    darwin_amd64) expected_sha="7cfc362e71824d6103b8a2486b04223e50268083f6519568eb399bfc2c4358cd" ;;
     *) expected_sha="" ;;
   esac
 

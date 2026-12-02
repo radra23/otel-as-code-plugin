@@ -704,7 +704,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.semconv.resource import ResourceAttributes
 
 # `deployment.environment.name` has no constant on the legacy ResourceAttributes class in
-# opentelemetry-semantic-conventions 0.66b2 — only the deprecated `DEPLOYMENT_ENVIRONMENT` —
+# opentelemetry-semantic-conventions 0.66b3 — only the deprecated `DEPLOYMENT_ENVIRONMENT` —
 # so the key is written as a literal. Checked against the installed package; re-check rather
 # than assume if you bump the dependency.
 _DEPLOYMENT_ENVIRONMENT_NAME = "deployment.environment.name"
@@ -1079,11 +1079,11 @@ No new dependency is needed: `LoggingHandler` / `LoggerProvider` ship in `opente
 
 Add to `[project].dependencies`:
 ```toml
-"opentelemetry-sdk>=1.45.2",
-"opentelemetry-exporter-otlp-proto-grpc>=1.45.2",
-"opentelemetry-instrumentation-fastapi>=0.66b2",
-"opentelemetry-instrumentation-system-metrics>=0.66b2",
-"opentelemetry-semantic-conventions>=0.66b2",
+"opentelemetry-sdk>=1.45.3",
+"opentelemetry-exporter-otlp-proto-grpc>=1.45.3",
+"opentelemetry-instrumentation-fastapi>=0.66b3",
+"opentelemetry-instrumentation-system-metrics>=0.66b3",
+"opentelemetry-semantic-conventions>=0.66b3",
 ```
 
 (Replace `fastapi` with the detected framework from context JSON: `opentelemetry-instrumentation-flask`
@@ -2800,8 +2800,8 @@ over OTLP/HTTP, and the Laravel app once more with the PECL extension, `opentele
 and `OTEL_PHP_AUTOLOAD_ENABLED=true` (Laravel's request span exported once, through this
 bootstrap's provider), and a new Symfony app with the extension and `opentelemetry-auto-symfony`
 (its request span continues an incoming `traceparent`, with and without the variable); nothing
-runs the metrics export. It is written against `open-telemetry/sdk` 1.17.0 / `open-telemetry/sem-conv`
-1.45.0's documented public API and the verified source behavior cited above, not against a live
+runs the metrics export. It is written against `open-telemetry/sdk` 1.18.0 / `open-telemetry/sem-conv`
+1.45.1's documented public API and the verified source behavior cited above, not against a live
 run — verify with `composer validate` + `php -l` (syntax only) plus a real `php artisan serve` /
 request cycle before trusting this in production, and flag that gap in the summary.
 
@@ -2859,10 +2859,10 @@ unchanged).
 ```json
 {
   "require": {
-    "open-telemetry/api": "^1.12.0",
+    "open-telemetry/api": "^1.13.0",
     "open-telemetry/context": "^1.6.0",
-    "open-telemetry/sdk": "^1.17.0",
-    "open-telemetry/sem-conv": "^1.45.0",
+    "open-telemetry/sdk": "^1.18.0",
+    "open-telemetry/sem-conv": "^1.45.1",
     "open-telemetry/exporter-otlp": "^1.6.0"
   },
   "autoload": {
@@ -2892,8 +2892,8 @@ workers), so one entry covers them all and nothing is added to the app's own cod
 relative to `composer.json`: `bootstrap/telemetry.php` when the file went there. Merge into the
 app's existing `autoload` object (keep its `psr-4`, `classmap` and other `files` entries; never
 replace it). The bootstrap loads once even if the app also `require`s it.
-For `framework: laravel`, add `"open-telemetry/opentelemetry-auto-laravel": "^1.10.0"`. For
-`framework: symfony`, add `"open-telemetry/opentelemetry-auto-symfony": "^1.7.0"`, plus
+For `framework: laravel`, add `"open-telemetry/opentelemetry-auto-laravel": "^1.11.0"`. For
+`framework: symfony`, add `"open-telemetry/opentelemetry-auto-symfony": "^1.7.1"`, plus
 `"nyholm/psr7": "^1.8"` and `"symfony/http-client"` at the app's own `symfony/framework-bundle`
 constraint (each unless already required). Without those two, `php-http/discovery`, a Composer
 plugin the Symfony skeleton allows, adds them itself in the middle of the update, and Symfony's

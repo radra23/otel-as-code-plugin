@@ -21,12 +21,12 @@ services:
   # collector forwards metrics to it (collector-logs-overlay.yaml); run.sh queries it through
   # Grafana on host port 3002. Traces still go to jaeger, which the trace assertions read.
   lgtm:
-    image: grafana/otel-lgtm:0.41.1
+    image: grafana/otel-lgtm:0.41.2
     ports:
       - "127.0.0.1:3002:3000"   # Grafana (datasource proxy to Prometheus); 3000/3001 are the apps'
 
   collector:
-    image: otel/opentelemetry-collector-contrib:0.165.0
+    image: otel/opentelemetry-collector-contrib:0.166.0
     # Golden config + an E2E-only overlay (deep-merged) that also writes received logs to a file
     # so assert-logs.sh can prove the Python --experimental logs path. See collector-logs-overlay.yaml.
     command:

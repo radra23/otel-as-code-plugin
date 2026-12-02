@@ -236,7 +236,7 @@ attempts to patch with an unverified hand-written `RootSpanBuilder`.
 
 | Signal  | Maturity | Package                                                       |
 |---------|----------|----------------------------------------------------------------|
-| Traces  | Stable | `open-telemetry/sdk` (1.17.0) + `open-telemetry/exporter-otlp` (1.6.0) |
+| Traces  | Stable | `open-telemetry/sdk` (1.18.0) + `open-telemetry/exporter-otlp` (1.6.0) |
 | Metrics | Stable | same SDK/exporter packages                                     |
 | Logs    | Stable | `open-telemetry/sdk` + `open-telemetry/opentelemetry-logger-monolog` (1.3.1) bridge |
 | Auto    | Stable (mechanism); per-package maturity varies | PECL `opentelemetry` extension (1.4.2) + `open-telemetry/opentelemetry-auto-<framework>` |
@@ -253,8 +253,8 @@ TWO-LAYER system: the PECL `ext-opentelemetry` extension (`zend_observer`-based,
 full built-in-function observation) is a hook mechanism that does **not** generate traces by
 itself (verified: opentelemetry.io/docs/zero-code/php/auto/, "Installing the OpenTelemetry
 extension by itself does not generate traces") — it needs an explicit per-framework composer
-package layered on top (`open-telemetry/opentelemetry-auto-laravel` 1.10.0,
-`-auto-symfony` 1.7.0), each independently versioned and independently maturity-rated by its own
+package layered on top (`open-telemetry/opentelemetry-auto-laravel` 1.11.0,
+`-auto-symfony` 1.7.1), each independently versioned and independently maturity-rated by its own
 README, same as any other per-package exception this note already asks you to check for.
 
 **Transport default is HTTP/protobuf on `:4318`, not gRPC** — verified from the official
