@@ -11,6 +11,7 @@
 #     blocked once it has expired or been cleared.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 ROOT=$PWD
 FORCE="$ROOT/scripts/otel_force.py"
 pass=0; fail=0
@@ -22,9 +23,9 @@ check "no command, agent or skill writes or removes .claude/.otel-force by hand"
   '! grep -rnE "$HAND" commands agents skills .agents'
 for c in otel-instrument otel-collector otel-backend otel-local; do
   check "commands/$c.md sets the sentinel through otel_force.py set" \
-    'grep -qF "\"\${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py\" set " commands/$c.md'
+    'prose commands/$c.md | grep -qF "\"\${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py\" set "'
   check "commands/$c.md clears it through otel_force.py clear" \
-    'grep -qF "\"\${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py\" clear" commands/$c.md'
+    'prose commands/$c.md | grep -qF "\"\${CLAUDE_PLUGIN_ROOT}/scripts/otel_force.py\" clear"'
 done
 check "the slim directory build ships the script" 'grep -qF "scripts/otel_force.py" scripts/build-directory.sh'
 

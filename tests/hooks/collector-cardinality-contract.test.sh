@@ -6,6 +6,7 @@
 # silently matched nothing, leaving only the four generic template identifiers protected).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 
 COLLECTOR="commands/otel-collector.md"
@@ -70,17 +71,17 @@ for snap in otelcol-agent otelcol-agent-public otelcol-agent-headers; do
   fi
 done
 
-if grep -qF "metric_statements:" "$SKILL" && grep -qF "context: datapoint" "$SKILL" && grep -qF "**Logs are deliberately not guarded.**" "$SKILL"; then
+if grep -qF "metric_statements:" "$SKILL" && prose "$SKILL" | grep -qF "context: datapoint" && prose "$SKILL" | grep -qF "**Logs are deliberately not guarded.**"; then
   echo "PASS: collector-topology template has the metric guardrail and explains why logs are skipped"; pass=$((pass+1))
 else
   echo "FAIL: collector-topology template lacks metric_statements, or the log-record rationale (#172)"; fail=$((fail+1))
 fi
-if grep -qF "BOTH the \`trace_statements\` and" "$COLLECTOR"; then
+if prose "$COLLECTOR" | grep -qF "BOTH the \`trace_statements\` and"; then
   echo "PASS: /otel-collector adds derived.highCardinalityAttributes to both lists"; pass=$((pass+1))
 else
   echo "FAIL: /otel-collector adds repo-specific keys to spans only (#172)"; fail=$((fail+1))
 fi
-if ! grep -qF "spans only" "$SEMCONV" && ! grep -qF "cannot reach a metric dimension" "$SEMCONV" && grep -qF "spans and metric data points" "$SEMCONV"; then
+if ! prose "$SEMCONV" | grep -qF "spans only" && ! prose "$SEMCONV" | grep -qF "cannot reach a metric dimension" && prose "$SEMCONV" | grep -qF "spans and metric data points"; then
   echo "PASS: semconv-discipline no longer says the Collector guardrail cannot reach metrics"; pass=$((pass+1))
 else
   echo "FAIL: semconv-discipline still tells every subagent the Collector cannot clean a metric dimension (#172)"; fail=$((fail+1))

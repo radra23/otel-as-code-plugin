@@ -7,13 +7,14 @@
 # in the deployment (the handler alone does not help; verified on a real next start).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
 GEN="agents/instrumentation-gen.md"
 CMD="commands/otel-instrument.md"
 G="tests/snapshots/instrument/nextjs"
-NEXT=$(sed -n '/^### Next.js (App Router or Pages Router)/,/^## Python Bootstrap/p' "$GEN")   # captured once: grep -q + pipefail would race
+NEXT=$(sed -n '/^### Next.js (App Router or Pages Router)/,/^## Python Bootstrap/p' "$GEN" | flat)   # captured once: grep -q + pipefail would race
 has() { grep -qF -- "$1" <<<"$NEXT"; }
 
 check "generator has the Next.js shutdown section, with the issue number" \
@@ -32,7 +33,7 @@ check "generator declares @opentelemetry/api (imported by the shutdown module)" 
   'has "\`\"@opentelemetry/api\"\` to \`dependencies\`"'
 
 check "Step 8 adds NEXT_MANUAL_SIG_HANDLE for framework nextjs and calls it required" \
-  'grep -qF "For \`framework: nextjs\`, add one more, and say it is required" "$CMD" && grep -qF "NEXT_MANUAL_SIG_HANDLE = true" "$CMD"'
+  'prose "$CMD" | grep -qF "For \`framework: nextjs\`, add one more, and say it is required" && prose "$CMD" | grep -qF "NEXT_MANUAL_SIG_HANDLE = true"'
 
 check "golden register hook loads the Node-only shutdown module under the runtime guard" \
   'grep -qF "NEXT_RUNTIME === \"nodejs\"" "$G/instrumentation.js" && grep -qF "./instrumentation.node.js" "$G/instrumentation.js"'

@@ -7,6 +7,7 @@
 # REFUSED here — this test is about which placement decision gets made, not generatorSupported.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -24,7 +25,7 @@ check "ruby-rails-app fixture Gemfile requires rails (repro intact)" \
 check "ruby-rails-app fixture has config/application.rb (repro intact)" \
   'test -f "$RAILS/config/application.rb"'
 check "scanner cross-references the Ruby placement section in instrumentation-gen.md" \
-  'grep -q "Ruby section in \`agents/instrumentation-gen.md\`" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "Ruby section in \`agents/instrumentation-gen.md\`"'
 
 # --- non-Rails (Sinatra) -> generic tracing.rb + printed line placement ---
 check "ruby-greenfield fixture Gemfile does NOT require rails" \

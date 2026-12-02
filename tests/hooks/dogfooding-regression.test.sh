@@ -112,7 +112,7 @@ check "#91 scanner browser rule names the Blazor WASM SDK" \
 check "#91 blazor fixture carries that exact SDK (repro intact)" \
   'grep -q "Microsoft.NET.Sdk.BlazorWebAssembly" "$BLAZOR/portal-web.csproj"'
 check "#91 scanner dotnet row excludes Blazor (cross-ref)" \
-  'prose "$SCANNER" | grep -qiE "except.*blazor|blazor.*(browser|see that row)"'
+  'prose "$SCANNER" | grep -qiE "except.{0,80}blazor|blazor.{0,80}(browser|see that row)"'
 check "#91 framework enum gained a .NET value (blazor)" \
   'grep -q "blazor" "$SCANNER"'
 

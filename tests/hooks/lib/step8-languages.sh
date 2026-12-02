@@ -12,7 +12,7 @@ text = open(path, encoding="utf-8").read()
 m = re.search(r"^## Step 8\b(.*?)(?=^## |\Z)", text, re.S | re.M)
 if not m:
     sys.exit("step8_languages: Step 8 was not found")
-step = m.group(1)
+step = re.sub(r"\s+", " ", m.group(1))  # one line: a sentence matches wherever it wraps
 if kind == "silent":
     said = re.search(r"([\w.]+(?:/[\w.]+)+) code defaults every exporter to `none`", step)
     names = said.group(1).split("/") if said else []

@@ -6,6 +6,7 @@
 # run.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -14,19 +15,19 @@ GEN="agents/terraform-gen.md"
 GOLD="tests/snapshots/dash0/main.tf.snap"
 
 check "terraform-patterns defines the dash0_slo SLO resource section" \
-  'grep -qF "### SLO resource (\`dash0_slo\`, #174)" "$SKILL"'
+  'prose "$SKILL" | grep -qF "### SLO resource (\`dash0_slo\`, #174)"'
 check "terraform-patterns documents the fixed 28d window and the 400-rejection for anything else" \
-  'grep -qF "duration: 28d" "$SKILL" && grep -qiE "rejected with \`?400\`?" "$SKILL" \
-   && grep -qF "NOT configurable" "$SKILL"'
+  'prose "$SKILL" | grep -qF "duration: 28d" && prose "$SKILL" | grep -qiE "rejected with \`?400\`?" \
+   && prose "$SKILL" | grep -qF "NOT configurable"'
 check "terraform-patterns documents Occurrences budgeting and exactly-one-objective" \
-  'grep -qF "budgetingMethod: Occurrences" "$SKILL" && grep -qiF "Exactly one objective" "$SKILL"'
+  'prose "$SKILL" | grep -qF "budgetingMethod: Occurrences" && prose "$SKILL" | grep -qiF "Exactly one objective"'
 check "terraform-patterns says never offer a configurable window for this resource" \
-  'grep -qi "do not offer a \`window\` variable" "$SKILL"'
+  'prose "$SKILL" | grep -qi "do not offer a \`window\` variable"'
 check "terraform-patterns uses the service_name label (Dash0 convention), not job, in the SLO ratioMetric" \
   'SLO_SECTION=$(sed -n "/### SLO resource (\`dash0_slo\`/,/^### /p" "$SKILL"); \
    echo "$SLO_SECTION" | grep -qF "service_name=" && ! echo "$SLO_SECTION" | grep -qE "\{job="'
 check "terraform-gen's Dash0 Include list names dash0_slo and the fixed-window constraint" \
-  'grep -qF "\`dash0_slo\` (availability SLO, #174)" "$GEN" && grep -qF "never offer a configurable window" "$GEN"'
+  'prose "$GEN" | grep -qF "\`dash0_slo\` (availability SLO, #174)" && prose "$GEN" | grep -qF "never offer a configurable window"'
 
 check "golden dash0 snapshot has a dash0_slo resource" \
   'grep -q "^resource \"dash0_slo\"" "$GOLD"'
@@ -50,7 +51,7 @@ SLO_BLOCK() { sed -n '/^resource "dash0_slo"/,/^}/p' "$1"; }
 check "the golden's SLO queries are bare vector selectors (Dash0 rejects functions with a 400)" \
   '[ "$(SLO_BLOCK tests/snapshots/dash0/main.tf.snap | grep -c "query: http_server_request_duration_seconds_count{")" = 2 ] && ! SLO_BLOCK tests/snapshots/dash0/main.tf.snap | grep "query:" | grep -q "sum(\|rate("'
 check "the skill's SLO example is bare too, and says why" \
-  'grep -q "bare vector selector" skills/terraform-patterns/SKILL.md && ! sed -n "/^resource \"dash0_slo\" \"otel\" {/,/^}/p" skills/terraform-patterns/SKILL.md | grep "query:" | grep -q "sum(\|rate("'
+  'prose skills/terraform-patterns/SKILL.md | grep -q "bare vector selector" && ! sed -n "/^resource \"dash0_slo\" \"otel\" {/,/^}/p" skills/terraform-patterns/SKILL.md | grep "query:" | grep -q "sum(\|rate("'
 
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

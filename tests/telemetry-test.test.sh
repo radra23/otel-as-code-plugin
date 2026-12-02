@@ -5,6 +5,7 @@
 # (tests/e2e/telemetry-test.sh RUNS the generated tests against real apps). Needs node.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 ROOT=$PWD
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
@@ -32,13 +33,13 @@ refused() {
 
 # ================================================================== the command's text (#319)
 CMD=commands/otel-test.md
-STEP1=$(sed -n '/^## Step 1/,/^## Step 2/p' "$CMD")   # captured once: grep -q + pipefail would race
+STEP1=$(sed -n '/^## Step 1/,/^## Step 2/p' "$CMD" | flat)   # captured once: grep -q + pipefail would race
 check "command: Step 1 names the Next.js limits before a route is asked for" \
   'grep -qF "Say what this stack cannot do before asking for a route" <<<"$STEP1" && grep -qF "never set \`startScript\`" <<<"$STEP1" && grep -qF "let \`startSearch\` find the entry" <<<"$STEP1"'
 check "command: the build step and startSearch are explained, with the skip switch" \
-  'grep -qF "spec'"'"'s \`build\`" "$CMD" && grep -qF "OTEL_TEST_SKIP_BUILD=1" "$CMD" && grep -qF "let \`startSearch\` find the entry" "$CMD"'
+  'prose "$CMD" | grep -qF "spec'"'"'s \`build\`" && grep -qF "OTEL_TEST_SKIP_BUILD=1" "$CMD" && prose "$CMD" | grep -qF "let \`startSearch\` find the entry"'
 check "command: Step 2 tells the user to fix service values with the spec's env" \
-  'grep -qF "spec'"'"'s \`env\`" "$CMD" && grep -qF "never a real secret" "$CMD"'
+  'prose "$CMD" | grep -qF "spec'"'"'s \`env\`" && prose "$CMD" | grep -qF "never a real secret"'
 
 # ================================================================== rendering
 check "the file names are the ones hooks/otel-paths.sh guards" \

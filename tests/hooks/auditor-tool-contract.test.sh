@@ -10,6 +10,7 @@
 # something IT does.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -17,41 +18,41 @@ AUDITOR="agents/brownfield-auditor.md"
 EVAL="commands/otel-evaluate.md"
 
 check "brownfield-auditor's tools were NOT widened to include Bash" \
-  'grep -qF "tools: Read, Grep, Glob" "$AUDITOR" && ! grep -qE "^tools:.*Bash" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "tools: Read, Grep, Glob" && ! grep -qE "^tools:.*Bash" "$AUDITOR"'
 
 check "dimension 8 states plainly that the auditor has no Bash tool" \
-  'grep -qF "You have no \`Bash\` tool** (#222)" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "You have no \`Bash\` tool** (#222)"'
 
 check "dimension 8 defers git-tracked / gitignored lookups to the passed-in gitFileStatus fact" \
   'grep -qF "gitFileStatus[<file>].tracked" "$AUDITOR" && grep -qF "gitFileStatus[<file>].gitignored" "$AUDITOR"'
 
 check "dimension 8 explicitly says not to run git ls-files / git check-ignore itself" \
-  'grep -qF "do NOT run" "$AUDITOR" && grep -qF "yourself, you cannot" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "do NOT run" && prose "$AUDITOR" | grep -qF "yourself, you cannot"'
 
 check "dimension 8 defers the ever-committed (git log -S) check to the dispatching command" \
-  'grep -qF "ever-committed: not checked" "$AUDITOR" \
-   && grep -qF "the command checks it after you return" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "ever-committed: not checked" \
+   && prose "$AUDITOR" | grep -qF "the command checks it after you return"'
 
 check "the Input section documents gitFileStatus as a fact, not a claim to re-derive" \
-  'grep -qF "\`gitFileStatus\` (optional)" "$AUDITOR" \
-   && grep -qF "you have no \`Bash\` tool, so \`git ls-files\` / \`git check-ignore\` are commands you cannot run" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "\`gitFileStatus\` (optional)" \
+   && prose "$AUDITOR" | grep -qF "you have no \`Bash\` tool, so \`git ls-files\` / \`git check-ignore\` are commands you cannot run"'
 
 check "the Credential Exposure worked example no longer claims the auditor ran git log itself" \
-  'grep -qF "(from gitFileStatus) / ever-committed: not" "$AUDITOR" \
-   && grep -qF "checked by this report. So: ROTATE" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "(from gitFileStatus) / ever-committed: not" \
+   && prose "$AUDITOR" | grep -qF "checked by this report. So: ROTATE"'
 
 check "the cached-judgement refutation example no longer claims the auditor ran git log itself" \
-  'grep -qF "ever-committed question itself is for the dispatching command to settle via" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -qF "ever-committed question itself is for the dispatching command to settle via"'
 
 # --- /otel-evaluate side: it actually computes and passes the fact, and resolves the deferred check ---
 check "otel-evaluate Step 2 computes gitFileStatus via git ls-files / git check-ignore" \
-  'grep -qF "git ls-files --error-unmatch" "$EVAL" && grep -qF "git check-ignore -q" "$EVAL"'
+  'prose "$EVAL" | grep -qF "git ls-files --error-unmatch" && prose "$EVAL" | grep -qF "git check-ignore -q"'
 
 check "otel-evaluate Step 4 passes gitFileStatus to the auditor" \
-  'grep -qF "\`gitFileStatus\`: the map built in Step 2" "$EVAL"'
+  'prose "$EVAL" | grep -qF "\`gitFileStatus\`: the map built in Step 2"'
 
 check "otel-evaluate Step 5 resolves the ever-committed fact via git log -S before printing" \
-  'grep -qF "git log --all -S" "$EVAL"'
+  'prose "$EVAL" | grep -qF "git log --all -S"'
 
 # --- general regression guard: no Bash-less agent instructs running git/shell as its own job ---
 # A line naming `git ls-files` / `git check-ignore` / `git log` in a Bash-less agent file is only

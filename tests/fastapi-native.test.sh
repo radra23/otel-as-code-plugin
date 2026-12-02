@@ -4,6 +4,7 @@
 # in the generator's template. Behaviour is proven by tests/e2e/fastapi-native.sh.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 # block <file>: from the check's definition to the end of instrument_fastapi().
@@ -24,7 +25,7 @@ check "there is a way back to the package" 'block $G | grep -q "OTEL_AS_CODE_FAS
 check "the package stays in the requirements, for older FastAPI" \
   'grep -q "^opentelemetry-instrumentation-fastapi" tests/snapshots/instrument/python/requirements.txt'
 check "the generator is told to say a regeneration changes the names on the wire" \
-  'grep -q "changes what an existing" agents/instrumentation-gen.md'
+  'prose agents/instrumentation-gen.md | grep -q "changes what an existing"'
 check "the e2e is wired into CI" 'grep -q "bash tests/e2e/fastapi-native.sh" .github/workflows/ci.yml'
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

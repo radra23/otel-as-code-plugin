@@ -5,6 +5,7 @@
 # instrumentations that do the work there. Behaviour is proven by tests/e2e/log-trace-ids.sh.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -48,7 +49,7 @@ check "java: the generator has exactly one pattern-token line, naming both MDC k
 check "java: the generator has exactly one Spring Boot property line, keeping the level" \
   '[ "$(grep -c "^Spring Boot application.properties: logging.pattern.level=.*%mdc{trace_id}.* %5p$" $GEN)" = 1 ]'
 check "java: the generator says never to edit the app's logging config" \
-  'grep -q "never edit \`logback.xml\`, \`log4j2.xml\`" $GEN'
+  'prose "$GEN" | grep -q "never edit \`logback.xml\`, \`log4j2.xml\`"'
 check "java: the e2e reads both lines and the agent pin from the generator" \
   'grep -qF "gen_line '"'"'Logback or Log4j 2 pattern, before %n: '"'"'" tests/e2e/log-trace-ids.sh && grep -qF "gen_line '"'"'Spring Boot application.properties: '"'"'" tests/e2e/log-trace-ids.sh && grep -qF "s/^OTEL_JAVA_AGENT_VERSION = //p" tests/e2e/log-trace-ids.sh'
 check "java: the golden env file is still the only Java file generated (no logging config)" \
@@ -62,7 +63,7 @@ check ".NET: the generator has exactly one appsettings line" \
 check ".NET: the fragment names the formatter and turns FormatterOptions.IncludeScopes on" \
   'sed -n "s/^$DN//p" $GEN | python3 -c "import json,sys; c=json.loads(\"{\"+sys.stdin.read()+\"}\")[\"Logging\"][\"Console\"]; sys.exit(0 if c[\"FormatterName\"]==\"simple\" and c[\"FormatterOptions\"][\"IncludeScopes\"] is True else 1)"'
 check ".NET: the generator says never to edit appsettings.json" \
-  'grep -q "appsettings.json\` belongs to the app: never edit it" $GEN'
+  'prose "$GEN" | grep -q "appsettings.json\` belongs to the app: never edit it"'
 check ".NET: the e2e reads the fragment from the generator" \
   'grep -qF "gen_line '"'"'.NET appsettings.json, inside the top-level object: '"'"'" tests/e2e/log-trace-ids.sh'
 GO=tests/snapshots/instrument/go/tracing.go
@@ -114,7 +115,7 @@ check "rust: the e2e builds the stock line by removing exactly that install line
   'grep -qF "RS_FORMAT='"'"'        .event_format(WithTraceIds)'"'"'" tests/e2e/log-trace-ids.sh'
 check ".NET: OpenTelemetry.cs and the csproj are still the only .NET goldens (no appsettings)" \
   '[ "$(git ls-files tests/snapshots/instrument/dotnet | grep -v /.gitignore$ | xargs -n1 basename | tr "\n" " ")" = "OpenTelemetry.cs checkout-api.csproj " ]'
-check "the generator points at that section" 'grep -q "Trace IDs in log lines" agents/instrumentation-gen.md'
+check "the generator points at that section" 'prose agents/instrumentation-gen.md | grep -q "Trace IDs in log lines"'
 check "the e2e is wired into CI" 'grep -q "bash tests/e2e/log-trace-ids.sh" .github/workflows/ci.yml'
 
 echo "Results: $pass passed, $fail failed"
