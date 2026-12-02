@@ -51,10 +51,13 @@ check "language-maturity: runtime rust is in scope, traces Beta, metrics/logs St
 # --- generator ---
 check "instrumentation-gen defines the Rust section" \
   'grep -q "^## Rust (axum 0.8" "$GEN"'
+# The two feature checks read the goldens, at any version (#259): the drift check moves the
+# versions, and "golden Cargo.toml = fixture + the generator's marked block" (below) holds the
+# generator to the same lines.
 check "generator enables the tower crate's axum feature (http.route depends on it)" \
-  'prose "$GEN" | grep -qF "opentelemetry-instrumentation-tower = { version = \"0.19\", features = [\"axum\"] }"'
+  'grep -qE "^opentelemetry-instrumentation-tower = \{ version = \"[^\"]+\", features = \[\"axum\"\] \}\$" "$GOLD/Cargo.toml"'
 check "generator enables the actix-web crate's metrics feature (no metrics at all without it)" \
-  'prose "$GEN" | grep -qF "opentelemetry-instrumentation-actix-web = { version = \"0.25\", features = [\"metrics\"] }"'
+  'grep -qE "^opentelemetry-instrumentation-actix-web = \{ version = \"[^\"]+\", features = \[\"metrics\"\] \}\$" "$GOLD_ACTIX/Cargo.toml"'
 check "generator documents why tracing-actix-web and actix-web-opentelemetry are avoided" \
   'prose "$GEN" | grep -qF "Use \`opentelemetry-instrumentation-actix-web\`, never" \
    && grep -qF "http.method" "$GEN" && grep -qF "http.status_code" "$GEN" \
