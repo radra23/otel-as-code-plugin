@@ -83,7 +83,9 @@ alternatives alone silently miss a fully-instrumented .NET service and the comma
 
 Verify the other direction too (#371). For every service whose cache says it HAS OTel (any of the
 three flags `true`), check that at least one of its `existingOtel.bootstrapFiles` exists on disk.
-If none does and the manifest grep above finds no OTel dependency for that service, the cache is
+A service whose `existingOtel.setupCall` is set and whose `setupCall.calledFrom` file exists passes
+this check with no bootstrap file (#370: its setup lives in a package, whose name the grep above
+may not match). If none does and the manifest grep above finds no OTel dependency for that service, the cache is
 wrong in the other direction: a `recorded-by-command` entry outlived its files (instrumented on a
 branch that is not checked out, or the files were deleted). Say so — "cache reported
 instrumentation for <service> but none of `<bootstrapFiles>` exists; treating it as
@@ -151,7 +153,8 @@ to verify, not a reason to skip verifying (#194). This command has `Bash`; the a
 so this check runs here and is passed down as a fact.
 
 Applies to **Node.js and Python** bootstraps only (the two the bug was reported against); skip
-for other languages. For each service with a non-empty `existingOtel.bootstrapFiles`:
+for other languages. For each service with a non-empty `existingOtel.bootstrapFiles`, or with an
+`existingOtel.setupCall` (the scanner's record of a setup function the app calls, see below):
 
 Run the smoke only if the SDK dependencies are installed: `node_modules` for Node.js; for Python,
 a virtualenv in the service (`.venv`/`venv`) with its OWN interpreter (`bin/python`, or
@@ -224,6 +227,7 @@ in both goldens), and its `false` is the correct answer.
   be a dependency — fall back to `{logs: null}` if the `require` throws):
   ```
   OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9 node -e "
+  (async () => {
   require('./tracing.js');
   const api = require('@opentelemetry/api');
   const real = (p) => (typeof p.getDelegate === 'function' ? p.getDelegate() : p);
@@ -238,7 +242,38 @@ in both goldens), and its `false` is the correct answer.
     ? [api.logs, logsApi].some((l) => l && has(l.getLoggerProvider()))
     : null;
   console.log(JSON.stringify(report));
+  })();
   "
+  ```
+
+**When the bootstrap only defines a setup function** (#370). A bootstrap module, or a package (an
+internal OTel distro), can define `configure_telemetry()` and leave the call to the app:
+`function_app.py` calls it, or every consuming app does. Importing such a module registers
+nothing, so the check above reads all-`false` for a healthy service, and a package-only setup has
+no `bootstrapFiles` at all, so the check never ran. The scanner records the call it found as
+`existingOtel.setupCall` (`module`, `function`, `calledFrom`, `package`; see
+`agents/repo-context-scanner.md`). When it is set, make the call the app makes: replace the
+import line of the snippet above with the block below, `<setup_module>` and `<setup_function>`
+taken from `setupCall`. A function with required parameters is not called with invented
+arguments: the block prints `{"checked": false, "reason": "setup function takes required
+arguments: ..."}`, which is the result to record. When `setupCall.package` is set and the package
+is not installed in the virtualenv or `node_modules`, record `{"checked": false, "reason":
+"setup package <package> is not installed"}` instead of running anything.
+
+- **Python, `setupCall` set** (replaces `import <bootstrap_module>`):
+  ```
+  from <setup_module> import <setup_function> as setup
+  import inspect
+  need = [p for p in inspect.signature(setup).parameters.values() if p.default is p.empty and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
+  if need: print(json.dumps({'checked': False, 'reason': 'setup function takes required arguments: ' + str(inspect.signature(setup))})); sys.exit(0)
+  setup()
+  ```
+- **Node.js, `setupCall` set** (replaces `require('./tracing.js');`; `<setup_module>` is a
+  relative path such as `./src/telemetry.js`, or the package name):
+  ```
+  const setup = require('<setup_module>').<setup_function>;
+  if (setup.length > 0) { console.log(JSON.stringify({ checked: false, reason: 'setup function takes required arguments: ' + setup.length })); return; }
+  await setup();
   ```
 
 If the import itself throws (an escaping exception — the bootstrap has no fallback, or the

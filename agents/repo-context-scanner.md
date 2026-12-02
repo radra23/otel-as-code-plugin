@@ -739,6 +739,20 @@ not something a rescan should quietly erase either.
    - `wiredInto`: files that import or preload those bootstrap files (entry points,
      `node -r` flags in `scripts`, Dockerfile `CMD`). An OTel module nothing imports is
      instrumentation that never runs — a fact worth recording plainly.
+   - `setupCall` (#370): `null`, unless the SDK is configured inside a function the app has to
+     call, rather than when a module is imported. Two shapes: a bootstrap module that only
+     defines `configure_telemetry()` (an Azure Functions `function_app.py` calls it), and an
+     installed package, an internal OTel distro, whose setup function every consuming app calls.
+     The second has no file in this repo, so `bootstrapFiles` stays `[]`. Record the call you
+     found in the app's code, never one you expect:
+     `{"module": "<what the app imports: a dotted Python module, a Node.js relative path such as
+     ./src/telemetry.js, or the package name>", "function": "<the function it calls>",
+     "calledFrom": "<repo-relative file>:<line>", "package": "<the installed package's name, or
+     null for a module in this repo>"}`. `/otel-evaluate` Step 3 imports the module and makes
+     that call to check the providers; importing alone registers nothing for these, and read as
+     a broken bootstrap. Leave it `null` when importing the bootstrap sets up the SDK, which is
+     the case for every bootstrap this plugin generates, and set `hasTraces`/`hasMetrics`/
+     `hasLogs` from what the setup function configures, as for any bootstrap.
 
 6. Read CODEOWNERS to map directories to teams. Parse lines like:
    `/services/checkout/ @payments-team` → service in `services/checkout/` owned by `@payments-team`
@@ -916,6 +930,7 @@ markdown fencing.
         "bootstrapFiles": [],
         "apiCallSites": [],
         "wiredInto": [],
+        "setupCall": null,
         "source": "scanned",
         "observedAt": "<the scanTime input, verbatim — never a literal placeholder>"
       },

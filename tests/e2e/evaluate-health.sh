@@ -8,7 +8,9 @@
 # `@opentelemetry/api-logs`. #370: both goldens turn export off when no endpoint is set, so a
 # check run without one reported all-false for a healthy bootstrap; the documented command sets
 # a dummy endpoint, and every case here runs with none in the environment; scripts/deps_match.py
-# must agree with a real npm lockfile and catch a stale @opentelemetry/api under it. Needs node, npm,
+# must agree with a real npm lockfile and catch a stale @opentelemetry/api under it; and a setup
+# function the app calls (in the repo or in an installed distro package) is checked by calling it,
+# with the blocks Step 3 documents for setupCall. Needs node, npm,
 # python3 (3.10+) and network access to npm and PyPI; no Docker.
 # Usage: bash tests/e2e/evaluate-health.sh
 set -uo pipefail
@@ -107,6 +109,107 @@ check "Python, no endpoint in the environment, in the service's own virtualenv" 
 # shellcheck disable=SC2086
 check "Python bootstrap not loaded: every provider is the default" \
   '{"traces": false, "metrics": false, "logs": false}' "$WORK/py" $PY_ENV_SET .venv/bin/python -I -c "$(cat "$WORK/health-unloaded.py")"
+
+# --- #370: a bootstrap that only DEFINES a setup function, in the repo or in an installed package.
+# Importing it registers nothing; Step 3's setupCall blocks make the call the app makes. Each
+# block is read out of commands/otel-evaluate.md and replaces the snippet's import line, as the
+# doc says.
+setup_block() { # <bullet> <out>: the fenced block under that bullet
+  awk -v bullet="$1" 'index($0, bullet) == 1 {f=1; next} f && /^  ```$/ {if (in_b) exit; in_b=1; next}
+    in_b {sub(/^  /, ""); print}' commands/otel-evaluate.md > "$2"
+}
+setup_block "- **Python, \`setupCall\` set**" "$WORK/setup.py.blk"
+setup_block "- **Node.js, \`setupCall\` set**" "$WORK/setup.cjs.blk"
+for f in setup.py.blk setup.cjs.blk; do
+  if grep -q '<setup_function>' "$WORK/$f"; then
+    echo "PASS: read the $f setupCall block out of commands/otel-evaluate.md"; pass=$((pass+1))
+  else
+    echo "FAIL: could not read the $f setupCall block out of commands/otel-evaluate.md"; fail=$((fail+1))
+  fi
+done
+# with_setup <template> <import line> <block> <module> <function> <out>
+with_setup() {
+  python3 - "$@" <<'PY'
+import sys
+tmpl, line, blk, mod, fn, out = sys.argv[1:]
+body = open(blk).read().replace("<setup_module>", mod).replace("<setup_function>", fn)
+src = open(tmpl).read()
+assert line + "\n" in src, f"{line!r} not in the snippet"
+open(out, "w").write(src.replace(line + "\n", body, 1))
+PY
+}
+
+# Python: a module in the repo, a function that needs an argument, and an installed distro package.
+cat > "$WORK/py/telemetry_setup.py" <<'PY'
+def configure_telemetry():
+    import tracing  # the golden bootstrap registers its providers when imported
+
+
+def configure_with(settings):
+    import tracing
+PY
+mkdir -p "$WORK/pydistro/otel_distro"
+cat > "$WORK/pydistro/pyproject.toml" <<'TOML'
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "otel-distro"
+version = "0.0.1"
+TOML
+cat > "$WORK/pydistro/otel_distro/__init__.py" <<'PY'
+def configure_observability(service_name="svc"):
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    trace.set_tracer_provider(TracerProvider())
+PY
+"$WORK/py/.venv/bin/pip" install -q "$WORK/pydistro" >/dev/null 2>&1 || { echo "FAIL: pip install of the distro package" >&2; exit 1; }
+sed 's/^import <bootstrap_module>$/import telemetry_setup/' "$WORK/health.py.tmpl" > "$WORK/py/importonly.py"
+with_setup "$WORK/health.py.tmpl" "import <bootstrap_module>" "$WORK/setup.py.blk" telemetry_setup configure_telemetry "$WORK/py/setup-local.py"
+with_setup "$WORK/health.py.tmpl" "import <bootstrap_module>" "$WORK/setup.py.blk" telemetry_setup configure_with "$WORK/py/setup-args.py"
+with_setup "$WORK/health.py.tmpl" "import <bootstrap_module>" "$WORK/setup.py.blk" otel_distro configure_observability "$WORK/py/setup-pkg.py"
+# shellcheck disable=SC2086
+check "Python: importing a module that only defines configure_telemetry() registers nothing (the #370 report)" \
+  '{"traces": false, "metrics": false, "logs": false}' "$WORK/py" $PY_ENV_SET .venv/bin/python -I -c "$(cat "$WORK/py/importonly.py")"
+# shellcheck disable=SC2086
+check "Python: the documented setupCall block calls it, and the providers are real" \
+  '{"traces": true, "metrics": true, "logs": false}' "$WORK/py" $PY_ENV_SET .venv/bin/python -I -c "$(cat "$WORK/py/setup-local.py")"
+# shellcheck disable=SC2086
+check "Python: a setup function with a required argument is not called, and says why" \
+  '{"checked": false, "reason": "setup function takes required arguments: (settings)"}' "$WORK/py" $PY_ENV_SET .venv/bin/python -I -c "$(cat "$WORK/py/setup-args.py")"
+# shellcheck disable=SC2086
+check "Python: a setup function in an installed distro package (no bootstrap file in the repo)" \
+  '{"traces": true, "metrics": false, "logs": false}' "$WORK/py" $PY_ENV_SET .venv/bin/python -I -c "$(cat "$WORK/py/setup-pkg.py")"
+
+# Node.js: the same three, the package copied into node_modules the way an install places it.
+cat > "$WORK/node/telemetry-setup.js" <<'JS'
+exports.configureTelemetry = async () => { require('./tracing.js'); };
+exports.configureWith = (settings) => { require('./tracing.js'); };
+JS
+mkdir -p "$WORK/node/node_modules/node-distro"
+echo '{"name": "node-distro", "version": "0.0.1", "main": "index.js"}' > "$WORK/node/node_modules/node-distro/package.json"
+cat > "$WORK/node/node_modules/node-distro/index.js" <<'JS'
+exports.configureObservability = (serviceName = 'svc') => {
+  const { NodeSDK } = require('@opentelemetry/sdk-node');  // a distro's usual shape: defaults from the environment
+  new NodeSDK({ serviceName }).start();
+};
+JS
+sed "s#^require('./tracing.js');\$#require('./telemetry-setup.js');#" "$WORK/node/health.cjs" > "$WORK/node/importonly.cjs"
+with_setup "$WORK/node/health.cjs" "require('./tracing.js');" "$WORK/setup.cjs.blk" ./telemetry-setup.js configureTelemetry "$WORK/node/setup-local.cjs"
+with_setup "$WORK/node/health.cjs" "require('./tracing.js');" "$WORK/setup.cjs.blk" ./telemetry-setup.js configureWith "$WORK/node/setup-args.cjs"
+with_setup "$WORK/node/health.cjs" "require('./tracing.js');" "$WORK/setup.cjs.blk" node-distro configureObservability "$WORK/node/setup-pkg.cjs"
+# shellcheck disable=SC2086
+check "Node.js: requiring a module that only defines configureTelemetry() registers nothing" \
+  '{"traces":false,"metrics":false,"logs":false}' "$WORK/node" $NODE_ENV_SET node importonly.cjs
+# shellcheck disable=SC2086
+check "Node.js: the documented setupCall block awaits it, and the providers are real" \
+  '{"traces":true,"metrics":true,"logs":false}' "$WORK/node" $NODE_ENV_SET node setup-local.cjs
+# shellcheck disable=SC2086
+check "Node.js: a setup function with a required argument is not called, and says why" \
+  '{"checked":false,"reason":"setup function takes required arguments: 1"}' "$WORK/node" $NODE_ENV_SET node setup-args.cjs
+# shellcheck disable=SC2086
+check "Node.js: a setup function in an installed distro package (NodeSDK defaults register all three)" \
+  '{"traces":true,"metrics":true,"logs":true}' "$WORK/node" $NODE_ENV_SET node setup-pkg.cjs
 
 echo
 echo "Results: $pass passed, $fail failed"
