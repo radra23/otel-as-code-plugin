@@ -271,13 +271,18 @@ plugin skill call, mostly the same one Claude Code picks. `traces-to-grafana` we
   meant; the other two kept searching (`orderTotal`, `otel|tracer|span`, `otel*`) until the turn
   cap stopped them, without calling a skill. Likely cause: the prompt names a function the fixture
   does not have, and `gpt-4.1` tries to resolve that before it picks a skill. Claude Code, given
-  the same prompt and fixture, picks `otel-enrich`.
+  the same prompt and fixture, picks `otel-enrich`. Kept as it is (#378): a user can name a
+  function that does not exist too, and changing the prompt or the fixture would change the case
+  for every condition, so (a) would have to be re-run (billed) to stay comparable.
 - `diagnose-slow-checkout-with-traces`, 3/3 to `otel-instrument`. The prompt itself says
   "Instrument the service with OpenTelemetry", and Copilot followed that literally. Copilot is
   shown the same `otel-instrument` description as Claude Code, including "Not for throwaway
   tracing while debugging one slow or failing request". Likely cause: `gpt-4.1` weighs the
   prompt's explicit instruction over that exclusion, where Claude Code keeps to it. It also tried
   an `npx otel-as-code` command that does not exist. The plain `checkout-is-slow` stayed out 0/3.
+  Accepted as the model's behaviour (#378): the request literally asks to instrument the service.
+  Rewording the `otel-instrument` description to put the exclusion first was not tried, because
+  it could cost Claude Code's 0/3 and would need (a) (billed) and (c) re-run before and after.
 
 **Signals with no exact equivalent in Copilot's output.** Two, and how they limit the result:
 
