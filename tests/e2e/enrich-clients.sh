@@ -67,7 +67,7 @@ py_run "$WORK/before.log"; get http://localhost:8910/items/1 >/dev/null; stop
 is "python: before, a query makes no client span (the gap this closes)" "$(py_clients "$WORK/before.log")" 0
 
 enrich client --root . --name sqlite3 --bootstrap tracing.py >/dev/null
-grep -q '^opentelemetry-instrumentation-sqlite3>=0.66b2$' requirements.txt \
+grep -q '^opentelemetry-instrumentation-sqlite3>=0.66b3$' requirements.txt \
   && ok "python: the requirement is pinned to the release the other instrumentation package uses" \
   || { bad "python: requirement line missing or unpinned"; tail -4 requirements.txt; }
 "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -128,7 +128,7 @@ is "sqlalchemy: before, a query makes no client span" "$(py_clients "$WORK/sa-be
 out=$(enrich client --root . --name sqlalchemy --bootstrap tracing.py 2>&1)
 printf '%s' "$out" | grep -qF "pin \`sqlalchemy<$TOP\`." \
   && ok "sqlalchemy: turning it on prints the pin it still needs" || bad "sqlalchemy: no pin line: $out"
-grep -q '^opentelemetry-instrumentation-sqlalchemy>=0.66b2$' requirements.txt \
+grep -q '^opentelemetry-instrumentation-sqlalchemy>=0.66b3$' requirements.txt \
   && ok "sqlalchemy: the requirement is pinned to the release the other instrumentation package uses" \
   || { bad "sqlalchemy: requirement line missing or unpinned"; tail -4 requirements.txt; }
 "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -191,7 +191,7 @@ is "tortoise: before, a request makes no client span" "$(py_clients "$WORK/tt-be
 
 export ITEMS_DB="$WORK/tt-after.db"
 enrich client --root . --name tortoise-orm --bootstrap tracing.py >/dev/null
-grep -q '^opentelemetry-instrumentation-tortoiseorm>=0.66b2$' requirements.txt \
+grep -q '^opentelemetry-instrumentation-tortoiseorm>=0.66b3$' requirements.txt \
   && ok "tortoise: the requirement is pinned to the release the other instrumentation package uses" \
   || { bad "tortoise: requirement line missing or unpinned"; tail -4 requirements.txt; }
 "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -232,7 +232,7 @@ if "$WORK/venv/bin/python" -c 'import os, redis; redis.Redis.from_url(os.environ
 
   export CACHE_PREFIX="enrich-e2e-$$-after"
   enrich client --root . --name redis --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-redis>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-redis>=0.66b3$' requirements.txt \
     && ok "redis: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "redis: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -278,7 +278,7 @@ if "$WORK/venv/bin/python" -c 'import os, psycopg; psycopg.connect(os.environ["D
 
   export ITEMS_TABLE="enrich_e2e_$$_after"
   enrich client --root . --name psycopg --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-psycopg>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-psycopg>=0.66b3$' requirements.txt \
     && ok "psycopg: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "psycopg: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -328,7 +328,7 @@ if "$WORK/venv/bin/python" -c 'import os, psycopg; psycopg.connect(os.environ["D
 
   export ITEMS_TABLE="enrich_e2e_$$_ap_after"
   enrich client --root . --name asyncpg --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-asyncpg>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-asyncpg>=0.66b3$' requirements.txt \
     && ok "asyncpg: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "asyncpg: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -377,7 +377,7 @@ if "$WORK/venv/bin/python" -c 'import os, psycopg; psycopg.connect(os.environ["D
 
   export ITEMS_TABLE="enrich_e2e_$$_p2_after"
   enrich client --root . --name psycopg2 --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-psycopg2>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-psycopg2>=0.66b3$' requirements.txt \
     && ok "psycopg2: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "psycopg2: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -429,7 +429,7 @@ if "$WORK/venv/bin/python" -c 'import os, psycopg; psycopg.connect(os.environ["D
 
   export ITEMS_TABLE="enrich_e2e_$$_ao_after"
   enrich client --root . --name aiopg --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-aiopg>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-aiopg>=0.66b3$' requirements.txt \
     && ok "aiopg: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "aiopg: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -485,7 +485,7 @@ if "$WORK/venv/bin/python" -c 'import os, pymysql; pymysql.connect(host=os.envir
 
   export ITEMS_TABLE="enrich_e2e_$$_my_after"
   enrich client --root . --name pymysql --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-pymysql>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-pymysql>=0.66b3$' requirements.txt \
     && ok "pymysql: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "pymysql: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -537,7 +537,7 @@ if "$WORK/venv/bin/python" -c 'import os, pymysql; pymysql.connect(host=os.envir
 
   export ITEMS_TABLE="enrich_e2e_$$_mc_after"
   enrich client --root . --name mysql-connector-python --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-mysql>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-mysql>=0.66b3$' requirements.txt \
     && ok "mysql-connector: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "mysql-connector: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
@@ -590,7 +590,7 @@ if [ "$mq_built" = yes ] && "$WORK/venv/bin/python" -c 'import os, pymysql; pymy
 
   export ITEMS_TABLE="enrich_e2e_$$_mq_after"
   enrich client --root . --name mysqlclient --bootstrap tracing.py >/dev/null
-  grep -q '^opentelemetry-instrumentation-mysqlclient>=0.66b2$' requirements.txt \
+  grep -q '^opentelemetry-instrumentation-mysqlclient>=0.66b3$' requirements.txt \
     && ok "mysqlclient: the requirement is pinned to the release the other instrumentation package uses" \
     || { bad "mysqlclient: requirement line missing or unpinned"; tail -4 requirements.txt; }
   "$WORK/venv/bin/pip" install -q --disable-pip-version-check -r requirements.txt
