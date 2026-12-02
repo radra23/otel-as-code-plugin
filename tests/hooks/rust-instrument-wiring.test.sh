@@ -6,6 +6,7 @@
 # rust-golden job in ci.yml.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 source tests/hooks/lib/supported-languages.sh   # supported_languages, read by meaning (#259)
 source tests/hooks/lib/maturity-status.sh      # maturity_status, read by table row (#259)
 pass=0; fail=0
@@ -23,24 +24,24 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # --- scanner gate: axum 0.8 or actix-web 4.x, every other shape refused with a reason ---
 check "scanner: rust is generatorSupported for an axum 0.8 OR an actix-web 4.x binary" \
-  'grep -q "For \`rust\` it is \`true\` for an axum 0.8 binary OR an actix-web 4.x binary" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "For \`rust\` it is \`true\` for an axum 0.8 binary OR an actix-web 4.x binary"'
 check "scanner: actix-web gate requires actix-web 4.x, a binary target, and HttpServer...run()" \
-  'grep -q "\*\*actix-web\*\*: ALL of these must hold" "$SCANNER" \
-   && grep -qF "\`actix-web\` in \`[dependencies]\` with a requirement that resolves to 4.x" "$SCANNER" \
-   && grep -qF "an \`HttpServer::new(...)\` call that reaches \`.run()\`" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "\*\*actix-web\*\*: ALL of these must hold" \
+   && prose "$SCANNER" | grep -qF "\`actix-web\` in \`[dependencies]\` with a requirement that resolves to 4.x" \
+   && prose "$SCANNER" | grep -qF "an \`HttpServer::new(...)\` call that reaches \`.run()\`"'
 check "scanner: other frameworks, axum < 0.8 and no-server still stay refused (actix-web no longer among them)" \
-  'grep -q "rocket\`" "$SCANNER" && grep -q "warp\`" "$SCANNER" && grep -q "poem\`" "$SCANNER" && grep -q "axum 0.7" "$SCANNER" \
-   && ! grep -q "actix-web is planned, not yet supported" "$SCANNER"'
+  'grep -q "rocket\`" "$SCANNER" && grep -q "warp\`" "$SCANNER" && grep -q "poem\`" "$SCANNER" && prose "$SCANNER" | grep -q "axum 0.7" \
+   && ! prose "$SCANNER" | grep -q "actix-web is planned, not yet supported"'
 check "scanner: a rust library crate is inScope:false" \
-  'grep -q "inScope:false — rust library crate" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "inScope:false — rust library crate"'
 check "scanner: axum and actix-web are both framework enum values (prose and schema)" \
-  'grep -q "\`nuxt\`, \`axum\`, \`actix-web\`, \`aspnetcore\`" "$SCANNER" && grep -q "nuxt|axum|actix-web|aspnetcore" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "\`nuxt\`, \`axum\`, \`actix-web\`, \`aspnetcore\`" && grep -q "nuxt|axum|actix-web|aspnetcore" "$SCANNER"'
 
 # --- command ---
 check "otel-instrument lists rust as supported and no longer as coming in v1" \
-  'supported_languages | grep -qx rust && ! grep -q "v1 will add" "$CMD"'
+  'supported_languages | grep -qx rust && ! prose "$CMD" | grep -q "v1 will add"'
 check "otel-instrument documents cargo check as the Rust smoke check" \
-  'grep -q "For \*\*Rust\*\* the equivalent check is \`cargo check\`" "$CMD"'
+  'prose "$CMD" | grep -q "For \*\*Rust\*\* the equivalent check is \`cargo check\`"'
 
 # --- maturity ---
 check "language-maturity: runtime rust is in scope, traces Beta, metrics/logs Stable" \
@@ -51,17 +52,17 @@ check "language-maturity: runtime rust is in scope, traces Beta, metrics/logs St
 check "instrumentation-gen defines the Rust section" \
   'grep -q "^## Rust (axum 0.8" "$GEN"'
 check "generator enables the tower crate's axum feature (http.route depends on it)" \
-  'grep -qF "opentelemetry-instrumentation-tower = { version = \"0.19\", features = [\"axum\"] }" "$GEN"'
+  'prose "$GEN" | grep -qF "opentelemetry-instrumentation-tower = { version = \"0.19\", features = [\"axum\"] }"'
 check "generator enables the actix-web crate's metrics feature (no metrics at all without it)" \
-  'grep -qF "opentelemetry-instrumentation-actix-web = { version = \"0.25\", features = [\"metrics\"] }" "$GEN"'
+  'prose "$GEN" | grep -qF "opentelemetry-instrumentation-actix-web = { version = \"0.25\", features = [\"metrics\"] }"'
 check "generator documents why tracing-actix-web and actix-web-opentelemetry are avoided" \
-  'grep -qF "Use \`opentelemetry-instrumentation-actix-web\`, never" "$GEN" \
+  'prose "$GEN" | grep -qF "Use \`opentelemetry-instrumentation-actix-web\`, never" \
    && grep -qF "http.method" "$GEN" && grep -qF "http.status_code" "$GEN" \
-   && grep -q "actix-web-opentelemetry\` is deprecated upstream" "$GEN"'
+   && prose "$GEN" | grep -q "actix-web-opentelemetry\` is deprecated upstream"'
 check "generator warns that let _ = drops the guard" \
-  'grep -qF "let _ = telemetry::init();" "$GEN" && grep -qF "let _otel = telemetry::init();" "$GEN"'
+  'prose "$GEN" | grep -qF "let _ = telemetry::init();" && prose "$GEN" | grep -qF "let _otel = telemetry::init();"'
 check "generator states telemetry.rs is identical for axum and actix-web" \
-  'grep -qF "This file is identical for axum and actix-web" "$GEN"'
+  'prose "$GEN" | grep -qF "This file is identical for axum and actix-web"'
 
 # Extract the generator's telemetry.rs template and fill the placeholders with the golden's values.
 awk '/^### `src\/telemetry.rs`/{f=1} f&&/^```rust$/{g=1;next} g&&/^```$/{exit} g' "$GEN" \

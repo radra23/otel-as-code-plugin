@@ -6,6 +6,7 @@
 # set, so --force offered hand-written app code for regeneration and wrote it into the sentinel.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -15,23 +16,23 @@ EVAL="commands/otel-evaluate.md"
 INSTR="commands/otel-instrument.md"
 FIX="fixtures/nextjs-brownfield-api-helper"
 
-STEP4=$(sed -n '/^## Step 4: Find the existing artifact/,/^## Step 5/p' "$INSTR")   # captured once: grep -q + pipefail would race
+STEP4=$(sed -n '/^## Step 4: Find the existing artifact/,/^## Step 5/p' "$INSTR" | flat)   # captured once: grep -q + pipefail would race
 
 # --- scanner: bootstrapFiles is SDK construction only; call sites get their own field ---
 check "scanner: bootstrapFiles holds files that construct or configure an SDK" \
-  'grep -q "construct or configure an SDK" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "construct or configure an SDK"'
 check "scanner: framework hook, API-only helpers and custom processors are kept out" \
-  'grep -q "Keep these OUT of \`bootstrapFiles\`" "$SCANNER" && grep -q "framework hook that only imports the bootstrap" "$SCANNER" && grep -q "sampler or exporter class" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "Keep these OUT of \`bootstrapFiles\`" && prose "$SCANNER" | grep -q "framework hook that only imports the bootstrap" && prose "$SCANNER" | grep -q "sampler or exporter class"'
 check "scanner: apiCallSites is defined and is in the schema example" \
-  'grep -q "^   - \`apiCallSites\`" "$SCANNER" && grep -q "\"apiCallSites\": \[\]" "$SCANNER"'
+  'grep -q "^   - \`apiCallSites\`" "$SCANNER" && prose "$SCANNER" | grep -q "\"apiCallSites\": \[\]"'
 check "scanner: records every importer of a call-site helper" \
-  'grep -q "importers of each call-site" "$SCANNER"'
+  'prose "$SCANNER" | grep -q "importers of each call-site"'
 
 # --- consumers ---
 check "evaluate reads apiCallSites as well as bootstrapFiles" \
   'grep -q "existingOtel.apiCallSites" "$EVAL"'
 check "auditor input list names apiCallSites" \
-  'grep -q "bootstrapFiles\`, \`apiCallSites\`" "$AUDITOR"'
+  'prose "$AUDITOR" | grep -q "bootstrapFiles\`, \`apiCallSites\`"'
 
 # --- /otel-instrument Step 4: ownership split ---
 step4_has() { grep -qF -- "$1" <<<"$STEP4"; }
@@ -44,7 +45,7 @@ check "instrument: hand-written paths stay out of existingArtifacts, the warning
 check "instrument: hand-written-only brownfield exits with an accurate message, --force or not" \
   'step4_has "already configures OpenTelemetry by hand" && step4_has "Nothing was written"'
 check "instrument: the sentinel lists generated paths only" \
-  'grep -qF "List the GENERATED paths resolved in this step" "$INSTR"'
+  'prose "$INSTR" | grep -qF "List the GENERATED paths resolved in this step"'
 
 # --- fixture: one file per role, none of them generated ---
 check "fixture: the bootstrap constructs the SDK" \

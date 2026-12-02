@@ -6,6 +6,7 @@
 # Supersedes tests/hooks/php-refusal.test.sh (deleted): PHP is no longer refused, it generates.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 source tests/hooks/lib/supported-languages.sh   # supported_languages, read by meaning (#259)
 source tests/hooks/lib/maturity-status.sh      # maturity_status, read by table row (#259)
 source tests/hooks/lib/step8-languages.sh       # step8_languages, read by meaning (#259)
@@ -28,30 +29,30 @@ REAL_VERSION=$(python3 -c "import json; print(json.load(open('.claude-plugin/plu
 
 # --- scanner gate: no refusal case, framework decides placement only ---
 check "scanner: php is generatorSupported:true unconditionally, no framework refusal" \
-  'grep -qF "For \`php\` it is \`true\` unconditionally" "$SCANNER" \
-   && grep -qF "there is no framework refusal case" "$SCANNER"'
+  'prose "$SCANNER" | grep -qF "For \`php\` it is \`true\` unconditionally" \
+   && prose "$SCANNER" | grep -qF "there is no framework refusal case"'
 check "scanner: brownfield exclusion is open-telemetry/* already in composer.json" \
-  'grep -qF "an \`open-telemetry/sdk\` (or any \`open-telemetry/*\`) entry" "$SCANNER" \
-   && grep -qF "already in \`composer.json\`" "$SCANNER"'
+  'prose "$SCANNER" | grep -qF "an \`open-telemetry/sdk\` (or any \`open-telemetry/*\`) entry" \
+   && prose "$SCANNER" | grep -qF "already in \`composer.json\`"'
 check "scanner: laravel/symfony are framework enum values, detected from composer.json require" \
-  'grep -qF "laravel\`, \`symfony\`, \`other\`, \`unknown\`" "$SCANNER" \
-   && grep -qF "laravel/framework\` entry in \`composer.json\`" "$SCANNER" \
-   && grep -qF "symfony/framework-bundle\` or a bare \`symfony/symfony\`" "$SCANNER"'
+  'prose "$SCANNER" | grep -qF "laravel\`, \`symfony\`, \`other\`, \`unknown\`" \
+   && prose "$SCANNER" | grep -qF "laravel/framework\` entry in \`composer.json\`" \
+   && prose "$SCANNER" | grep -qF "symfony/framework-bundle\` or a bare \`symfony/symfony\`"'
 check "scanner: existing-OTel detection covers open-telemetry/ in composer.json" \
-  'grep -qF "open-telemetry/\` in \`composer.json\`" "$SCANNER"'
+  'prose "$SCANNER" | grep -qF "open-telemetry/\` in \`composer.json\`"'
 check "scanner no longer claims php is outside today's codegen" \
   '! grep -q "php.*outside today.s codegen" "$SCANNER"'
 
 # --- command ---
 check "otel-instrument lists php as supported, not v1-only" \
-  'supported_languages | grep -qx php && ! grep -q "v1 will add: php" "$CMD"'
+  'supported_languages | grep -qx php && ! prose "$CMD" | grep -q "v1 will add: php"'
 check "Step 8 puts PHP with the languages that export nowhere until configured, on OTLP/HTTP :4318" \
   'step8_languages silent "$CMD" | grep -qxF PHP && step8_languages http "$CMD" | grep -qxF PHP'
 check "the golden stands down the way Step 8 says: every exporter none, then no provider" \
   'grep -qF "putenv(\$var . '"'"'='"'"' . (\$endpointSet ? '"'"'otlp'"'"' : '"'"'none'"'"'));" "$GOLD/telemetry.php" \
    && grep -qF "http://localhost:4318" "$GOLD/telemetry.php"'
 check "otel-instrument documents composer validate + php -l as the PHP smoke check" \
-  'grep -qF "For **PHP** the equivalent check is \`composer validate && php -l telemetry.php\`" "$CMD"'
+  'prose "$CMD" | grep -qF "For **PHP** the equivalent check is \`composer validate && php -l telemetry.php\`"'
 
 # --- maturity ---
 check "language-maturity: runtime php is in scope" \
@@ -60,37 +61,37 @@ check "language-maturity: PHP's table has all three core signals Stable, so none
   '[ "$(maturity_status PHP Traces "$MAT")" = Stable ] && [ "$(maturity_status PHP Metrics "$MAT")" = Stable ] \
    && [ "$(maturity_status PHP Logs "$MAT")" = Stable ]'
 check "language-maturity: PHP's own SDK-default gotcha (otlp+localhost, not a no-op) is documented" \
-  'grep -qiF "otlp enabled + localhost" "$MAT"'
+  'prose "$MAT" | grep -qiF "otlp enabled + localhost"'
 check "PHP removed from the v1-additions stub table (it is a real section now)" \
-  'grep -qF "PHP shipped (#117)" "$MAT" && ! grep -qE "^\| PHP +\| Stable +\| Stable +\| Stable" "$MAT"'
+  'prose "$MAT" | grep -qF "PHP shipped (#117)" && ! grep -qE "^\| PHP +\| Stable +\| Stable +\| Stable" "$MAT"'
 
 # --- generator ---
 check "instrumentation-gen defines the PHP section" \
-  'grep -qF "## PHP (Laravel / Symfony / framework-agnostic" "$GEN"'
+  'prose "$GEN" | grep -qF "## PHP (Laravel / Symfony / framework-agnostic"'
 check "generator states there is no framework refusal case for PHP" \
-  'grep -qF "**There is no framework refusal case**" "$GEN"'
+  'prose "$GEN" | grep -qF "**There is no framework refusal case**"'
 check "generator documents the none-unless-configured exporter guard and why it is needed" \
-  'grep -qF "OTEL_TRACES_EXPORTER" "$GEN" && grep -qF "does NOT no-op on" "$GEN" \
+  'grep -qF "OTEL_TRACES_EXPORTER" "$GEN" && prose "$GEN" | grep -qF "does NOT no-op on" \
    && grep -qF "http://localhost:4318" "$GEN"'
 check "generator gates the Monolog logs bridge on Monolog being detected, outside Laravel" \
-  'grep -qF "monolog/monolog" "$GEN" && grep -qF "for any other service with Monolog" "$GEN"'
+  'grep -qF "monolog/monolog" "$GEN" && prose "$GEN" | grep -qF "for any other service with Monolog"'
 check "generator prints the PECL extension + php.ini step as a host change it cannot make itself" \
-  'grep -qiF "pecl install opentelemetry" "$GEN" \
-   && grep -qiF "this plugin cannot touch the host" "$GEN"'
+  'prose "$GEN" | grep -qiF "pecl install opentelemetry" \
+   && prose "$GEN" | grep -qiF "this plugin cannot touch the host"'
 check "generator says how far the PHP bootstrap is runtime-verified, and what is not run" \
-  'grep -qF "This file is only partly runtime-verified." "$GEN" && grep -qF "runs the metrics export." "$GEN"'
+  'prose "$GEN" | grep -qF "This file is only partly runtime-verified." && prose "$GEN" | grep -qF "runs the metrics export."'
 check "the bootstrap sets the propagator (OTEL_PROPAGATORS through PropagatorFactory), in the template and the golden" \
   'grep -qF "        ->withPropagator((new PropagatorFactory())->create());" "$GOLD/telemetry.php" && grep -qF "        ->withPropagator((new PropagatorFactory())->create());" "$GEN" && grep -qxF "use OpenTelemetry\SDK\Propagation\PropagatorFactory;" "$GOLD/telemetry.php"'
 check "the Symfony summary puts the extension before composer update, and says why" \
-  'grep -qF "followed by: \"Do step 2 first. opentelemetry-auto-symfony requires" "$GEN" && grep -qF "ext-opentelemetry, so Composer refuses this step on a machine without the extension." "$GEN"'
+  'prose "$GEN" | grep -qF "followed by: \"Do step 2 first. opentelemetry-auto-symfony requires" && prose "$GEN" | grep -qF "ext-opentelemetry, so Composer refuses this step on a machine without the extension."'
 check "for Symfony the generator adds the two PSR implementations and names them in step 1 (else bump-after-update fails the step)" \
-  'grep -qF "\`\"nyholm/psr7\": \"^1.8\"\` and \`\"symfony/http-client\"\` at the app'"'"'s own \`symfony/framework-bundle\`" "$GEN" && grep -qF "print step 1 as \`composer update '"'"'open-telemetry/*'"'"' nyholm/psr7 symfony/http-client\`" "$GEN"'
+  'prose "$GEN" | grep -qF "\`\"nyholm/psr7\": \"^1.8\"\` and \`\"symfony/http-client\"\` at the app'"'"'s own \`symfony/framework-bundle\`" && prose "$GEN" | grep -qF "print step 1 as \`composer update '"'"'open-telemetry/*'"'"' nyholm/psr7 symfony/http-client\`"'
 check "the route-naming caveat states what was measured per framework, not that it is unconfirmed" \
-  '! grep -qF "was not independently confirmed from docs" "$GEN" && grep -qF "e.g. GET app_order_show for /orders/{id} (measured" "$GEN" && grep -qF "e.g. GET /orders/{id}" "$GEN"'
+  '! prose "$GEN" | grep -qF "was not independently confirmed from docs" && prose "$GEN" | grep -qF "e.g. GET app_order_show for /orders/{id} (measured" && prose "$GEN" | grep -qF "e.g. GET /orders/{id}"'
 check "the e2e runs a Symfony app with a known traceparent, and requires the composer step to fail without the extension" \
   'grep -qF "symfony/skeleton symfony" tests/e2e/log-trace-ids.sh && grep -qF "traceparent: 00-\$SY_TRACE-\$SY_PARENT-01" tests/e2e/log-trace-ids.sh && grep -qF "succeeded without the extension" tests/e2e/log-trace-ids.sh'
 check "the printed host step says why OTEL_PHP_AUTOLOAD_ENABLED is needed, not that it is unconfirmed" \
-  '! grep -qF "deployment env — unconfirmed" "$GEN" && grep -qF "registers its hooks only through" "$GEN" && grep -qF "the SDK'"'"'s autoloader, which runs only when OTEL_PHP_AUTOLOAD_ENABLED=true." "$GEN"'
+  '! prose "$GEN" | grep -qF "deployment env — unconfirmed" && prose "$GEN" | grep -qF "registers its hooks only through" && prose "$GEN" | grep -qF "the SDK'"'"'s autoloader, which runs only when OTEL_PHP_AUTOLOAD_ENABLED=true."'
 check "the golden sets OTEL_*_EXPORTER before the no-endpoint return (what keeps the autoload variable from exporting)" \
   'g=$GOLD/telemetry.php; a=$(grep -n "^    putenv(\$var" $g | cut -d: -f1); b=$(grep -n "^if (!\$endpointSet) {" $g | cut -d: -f1); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]'
 check "the e2e runs the Laravel auto package with the variable, and CI requires the extension" \
@@ -126,7 +127,7 @@ check "the golden bootstrap loads once and stands down without the SDK, before a
 check "the summary's first step is composer update for the added packages, not a bare composer install" \
   'grep -qF "  1. composer update '"'"'open-telemetry/*'"'"'" "$GEN" && ! grep -qx "  1. composer install" "$GEN"'
 check "/otel-uninstrument warns that autoload.files still names the deleted bootstrap" \
-  'grep -qF "\`autoload.files\` still names it" commands/otel-uninstrument.md && grep -qF "composer dump-autoload" commands/otel-uninstrument.md'
+  'prose commands/otel-uninstrument.md | grep -qF "\`autoload.files\` still names it" && prose commands/otel-uninstrument.md | grep -qF "composer dump-autoload"'
 check "the generator's composer block and the golden allow tbachert/spi (the extension's hook manager is registered only through it)" \
   'python3 -c "import json,sys; b=json.load(open(sys.argv[1])); g=json.load(open(sys.argv[2])); sys.exit(0 if b[\"config\"][\"allow-plugins\"]=={\"tbachert/spi\": True} and g[\"config\"][\"allow-plugins\"].get(\"tbachert/spi\") is True else 1)" "$tmp/core_block.json" "$GOLD/composer.json"'
 check "the e2e merges the golden's allow-plugins into the app, as generated" \
@@ -140,7 +141,7 @@ check "the Monolog bridge section has no php block left to paste into telemetry.
 check "the printed pushHandler line names Globals::loggerProvider(), never the bootstrap's local variable" \
   'grep -qxF "\$logger->pushHandler(new \OpenTelemetry\Contrib\Logs\Monolog\Handler(\OpenTelemetry\API\Globals::loggerProvider(), \Monolog\Logger::DEBUG));" "$GEN" && ! grep -qF "Handler(\$loggerProvider" "$GEN"'
 check "Laravel gets no Monolog bridge (its package exports the lines; both would send each twice)" \
-  'grep -qF "Never print the" "$GEN" && grep -qF "Monolog handler line or add \`opentelemetry-logger-monolog\` for Laravel" "$GEN" && grep -qF "the framework is not \`laravel\`, also add" "$GEN"'
+  'prose "$GEN" | grep -qF "Never print the" && prose "$GEN" | grep -qF "Monolog handler line or add \`opentelemetry-logger-monolog\` for Laravel" && prose "$GEN" | grep -qF "the framework is not \`laravel\`, also add"'
 check "the e2e runs the bridge line against the golden, and Laravel's exported log line once" \
   '! grep -qF "php_monolog_addon.py" tests/e2e/log-trace-ids.sh && grep -qF "otlp_logs.py" tests/e2e/log-trace-ids.sh && grep -qF "the package exports the request'"'"'s log line once" tests/e2e/log-trace-ids.sh'
 check "golden composer.json (Laravel) also carries the laravel auto-instrumentation package" \

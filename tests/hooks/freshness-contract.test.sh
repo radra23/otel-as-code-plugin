@@ -9,6 +9,7 @@
 # And the scanner's prose basename list must name the same files as the regex (check 5).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 
 SCANNER="agents/repo-context-scanner.md"
@@ -51,7 +52,7 @@ fi
 
 # check 2: the scanner no longer defines identityInputs to include bare service root directories,
 # the specific broad-prose bug from #30.
-if ! grep -q "service root directories themselves" "$SCANNER"; then
+if ! prose "$SCANNER" | grep -q "service root directories themselves"; then
   echo "PASS: scanner no longer includes bare service root directories in identityInputs"; pass=$((pass+1))
 else
   echo "FAIL: scanner still lists bare service root directories in identityInputs (#30 regression)"; fail=$((fail+1))
@@ -60,13 +61,13 @@ fi
 # check 3 (#150): an in-scope service no identity input covers must make the cache STALE. Without
 # this rule a repo with zero identity inputs fingerprints the empty set, so both sides are `[]` and
 # the cache reads as current forever, whatever happens to its deployment config.
-if grep -q "is \*\*uncovered\*\* when no \`identityInputs\` path other than" "$INIT" \
+if prose "$INIT" | grep -q "is \*\*uncovered\*\* when no \`identityInputs\` path other than" \
    && tr '\n' ' ' < "$INIT" | tr -s ' ' | grep -qF "\`identityInputs\` and \`extraInputs\` are both empty, the cache is STALE"; then
   echo "PASS: /otel-init Step 1 treats uncovered services / empty identityInputs as stale (#150)"; pass=$((pass+1))
 else
   echo "FAIL: /otel-init Step 1 lost the uncovered-service / empty-identityInputs stale rule (#150)"; fail=$((fail+1))
 fi
-if grep -q "An empty list is valid" "$SCANNER" && grep -q "always stale" "$SCANNER"; then
+if prose "$SCANNER" | grep -q "An empty list is valid" && prose "$SCANNER" | grep -q "always stale"; then
   echo "PASS: scanner documents empty identityInputs as valid and always-stale (#150)"; pass=$((pass+1))
 else
   echo "FAIL: scanner no longer documents the empty-identityInputs contract (#150)"; fail=$((fail+1))
@@ -90,8 +91,8 @@ fi
 # fewer paths than Step 1 recomputes and the cache read as stale on every run in those repos.
 if python3 - "$SCANNER" "$REGEX" <<'PY'
 import re, sys
-doc = open(sys.argv[1]).read()
-m = re.search(r'basename is one of (.*?)Nothing else', doc, re.S)
+doc = re.sub(r'\s+', ' ', open(sys.argv[1]).read())  # one line: wrap-independent (#259)
+m = re.search(r'basename is one of (.*?)Nothing else', doc)
 if not m:
     print("no 'basename is one of ... Nothing else' list found in scanner doc"); sys.exit(1)
 # `*.csproj` names a pattern, not a file; test it as a concrete basename.
@@ -168,7 +169,7 @@ fi
 # check (#374): a test project the exclude drops must not read as an uncovered service, or #150
 # marks the cache stale on every run. Runs the Step 1 rule on a repo with a real service, both
 # test-project shapes (a tests/ directory and a joined *WebTests name) and a deployment-only service.
-if grep -qF "exclude pattern dropped every one of them (#374)" "$INIT" \
+if prose "$INIT" | grep -qF "exclude pattern dropped every one of them (#374)" \
    && grep -qF "exclude pattern dropped (a test project, #374)" "$SCANNER"; then
   echo "PASS: /otel-init Step 1 and the scanner exempt identity-excluded test projects from #150 (#374)"; pass=$((pass+1))
 else
@@ -196,7 +197,7 @@ fi
 
 # check: otel-init documents identityExclude as ADDITIVE to the defaults, and the scanner says
 # the same — a repo adding its own pattern must not accidentally lose the built-in test coverage.
-if grep -qiF "identityExclude\` is additive" "$INIT" && grep -qF "additive to the two patterns above" "$SCANNER"; then
+if prose "$INIT" | grep -qiF "identityExclude\` is additive" && prose "$SCANNER" | grep -qF "additive to the two patterns above"; then
   echo "PASS: identityExclude is documented as additive to the defaults on both sides (#208)"; pass=$((pass+1))
 else
   echo "FAIL: identityExclude's additive-not-replacing contract is missing on one side (#208)"; fail=$((fail+1))
@@ -211,7 +212,7 @@ PY_FINGERPRINT_ALGO='-c "import sys,hashlib; print(hashlib.sha256(sys.stdin.buff
 INIT_FINGERPRINT_CMD="git hash-object --stdin-paths | bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/py.sh\" $PY_FINGERPRINT_ALGO"
 SCANNER_FINGERPRINT_CMD="git hash-object --stdin-paths | bash \"<pyRunnerPath>\" $PY_FINGERPRINT_ALGO"
 
-if ! grep -qF "sha256sum | cut -c1-16" "$INIT" && ! grep -qF "sha256sum | cut -c1-16" "$SCANNER"; then
+if ! prose "$INIT" | grep -qF "sha256sum | cut -c1-16" && ! prose "$SCANNER" | grep -qF "sha256sum | cut -c1-16"; then
   echo "PASS: neither file defines the fingerprint via sha256sum/cut any more (#225)"; pass=$((pass+1))
 else
   echo "FAIL: sha256sum | cut -c1-16 still appears somewhere — not shell-neutral (#225)"; fail=$((fail+1))
@@ -223,13 +224,13 @@ else
   echo "FAIL: the fingerprint command is missing, differs between the two files, or calls python3 directly (#225, #367)"; fail=$((fail+1))
 fi
 
-if grep -qF "do not exist on Windows PowerShell" "$INIT"; then
+if prose "$INIT" | grep -qF "do not exist on Windows PowerShell"; then
   echo "PASS: otel-init explains python3 replaces sha256sum/cut because they don't exist on PowerShell (#225)"; pass=$((pass+1))
 else
   echo "FAIL: otel-init no longer explains why python3 replaces sha256sum/cut (#225)"; fail=$((fail+1))
 fi
 
-if grep -qF "read and concatenate each file" "$INIT" && grep -qF "read and concatenate the files" "$SCANNER"; then
+if prose "$INIT" | grep -qF "read and concatenate each file" && prose "$SCANNER" | grep -qF "read and concatenate the files"; then
   echo "PASS: the non-git-repo fallback (read+concatenate bytes, same sorted order, SHA-256) is defined on both sides (#225)"; pass=$((pass+1))
 else
   echo "FAIL: the non-git-repo fallback definition is missing on one side (#225)"; fail=$((fail+1))
@@ -239,12 +240,12 @@ fi
 # pre-existing identityInputs regex lockstep just above it), not a smell to collapse into a
 # Read-able path reference -- both files must say so explicitly, or a later editor "fixes" it
 # into an inconsistency with its own sibling rule.
-if grep -qF "the SAME lockstep" "$SCANNER" && grep -qF "not a new duplication to prune" "$SCANNER"; then
+if prose "$SCANNER" | grep -qF "the SAME lockstep" && prose "$SCANNER" | grep -qF "not a new duplication to prune"; then
   echo "PASS: scanner explains the fingerprint duplication mirrors the identityInputs lockstep, on purpose"; pass=$((pass+1))
 else
   echo "FAIL: scanner no longer explains why the fingerprint duplication is intentional"; fail=$((fail+1))
 fi
-if grep -qF "kept as two copies in" "$INIT" && grep -qF "not a reference to it" "$INIT"; then
+if prose "$INIT" | grep -qF "kept as two copies in" && prose "$INIT" | grep -qF "not a reference to it"; then
   echo "PASS: otel-init explains the fingerprint duplication mirrors the identityInputs lockstep, on purpose"; pass=$((pass+1))
 else
   echo "FAIL: otel-init no longer explains why the fingerprint duplication is intentional"; fail=$((fail+1))
@@ -265,7 +266,6 @@ fi
 # was stale on every run (10-15 min, 230k-315k tokens per re-scan in the field). The scanner now
 # stores extraInputs/extraFingerprint/extraDirs/extraListingHash; Step 1 recomputes them. These
 # checks run the documented commands, read out of both files, on real git repos.
-flatf() { tr '\n' ' ' < "$1" | tr -s ' '; }
 LIST_INIT=$(grep -F 'git ls-files --cached --others --exclude-standard -- <extraDirs...>' "$INIT" | sed 's/^ *//')
 LIST_SCAN=$(grep -F 'git ls-files --cached --others --exclude-standard -- <extraDirs...>' "$SCANNER" | sed 's/^ *//')
 FP_INIT=$(grep -F 'git hash-object --stdin-paths | bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh"' "$INIT" | head -1 | sed 's/^ *//')
@@ -332,17 +332,17 @@ ck "manifest-less repo: editing a stored root file changes extraFingerprint (sta
 
 # The prose rules on both sides.
 ck "Step 1: extraInputs covers a service (under its rootDir, or one of its deployment.configFiles)" \
-  'flatf "$INIT" | grep -qF "A service is **not** uncovered either when \`freshness.extraInputs\` covers it (#374)"'
+  'prose "$INIT" | grep -qF "A service is **not** uncovered either when \`freshness.extraInputs\` covers it (#374)"'
 ck "Step 1: a missing extraInputs path, a different extraFingerprint or extraListingHash is STALE" \
-  'flatf "$INIT" | grep -qF "If any \`extraInputs\` path no longer exists, the cache is STALE" \
-   && flatf "$INIT" | grep -qF "Recompute \`extraFingerprint\` with the SAME command as step 4" \
-   && flatf "$INIT" | grep -qF "recompute \`extraListingHash\`. A different value"'
-ck "Step 1 no longer claims re-scanning an uncovered service is cheap" '! grep -qF "Re-scanning such a service is" "$INIT"'
+  'prose "$INIT" | grep -qF "If any \`extraInputs\` path no longer exists, the cache is STALE" \
+   && prose "$INIT" | grep -qF "Recompute \`extraFingerprint\` with the SAME command as step 4" \
+   && prose "$INIT" | grep -qF "recompute \`extraListingHash\`. A different value"'
+ck "Step 1 no longer claims re-scanning an uncovered service is cheap" '! prose "$INIT" | grep -qF "Re-scanning such a service is"'
 ck "the scanner stores the four fields, with the root left out of extraDirs" \
   'for f in extraInputs extraFingerprint extraDirs extraListingHash; do grep -qF "\"$f\":" "$SCANNER" || exit 1; done \
-   && flatf "$SCANNER" | grep -qF "leaving out the repo root"'
+   && prose "$SCANNER" | grep -qF "leaving out the repo root"'
 ck "the scanner never adds an identityInputs path or a covered service to extraInputs" \
-  'flatf "$SCANNER" | grep -qF "Never add a path that is already in \`identityInputs\`, and nothing for a covered service"'
+  'prose "$SCANNER" | grep -qF "Never add a path that is already in \`identityInputs\`, and nothing for a covered service"'
 
 echo ""
 echo "Results: $pass passed, $fail failed"

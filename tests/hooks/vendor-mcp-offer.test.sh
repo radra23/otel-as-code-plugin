@@ -18,6 +18,7 @@
 # HOW to match an MCP to a vendor, which only otel-backend's Step 7 spelled out).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -34,28 +35,28 @@ done
 
 # --- all three state the enrichment-only rule, in their own words ---
 check "otel-backend states the Terraform is already complete on its own" \
-  'grep -qF "the Terraform above is already complete and correct on its" "$BACKEND"'
+  'prose "$BACKEND" | grep -qF "the Terraform above is already complete and correct on its"'
 check "otel-evaluate states enrichment only, never required" \
-  'grep -qF "**Enrichment only, never required.**" "$EVAL"'
+  'prose "$EVAL" | grep -qF "**Enrichment only, never required.**"'
 check "otel-collector states enrichment only, never required" \
-  'grep -qF "enrichment only, never" "$COLLECTOR" && grep -qF "required, and never attempted" "$COLLECTOR"'
+  'prose "$COLLECTOR" | grep -qF "enrichment only, never" && prose "$COLLECTOR" | grep -qF "required, and never attempted"'
 
 # --- all three state the detection mechanism, either directly or by cross-reference ---
 check "otel-backend spells out the detection mechanism directly (search tool names for the vendor)" \
-  'grep -qF "search available" "$BACKEND" \
-   && grep -qF "tools for a name containing the vendor" "$BACKEND"'
+  'prose "$BACKEND" | grep -qF "search available" \
+   && prose "$BACKEND" | grep -qF "tools for a name containing the vendor"'
 check "otel-evaluate cross-references otel-backends detection mechanism rather than silently omitting it" \
-  'grep -qF "Step 7 does (search available tools for a name containing the vendor" "$EVAL"'
+  'prose "$EVAL" | grep -qF "Step 7 does (search available tools for a name containing the vendor"'
 check "otel-collector cross-references otel-backends detection mechanism rather than silently omitting it" \
-  'grep -qF "Step 7 does (search available tools for a name containing the vendor" "$COLLECTOR"'
+  'prose "$COLLECTOR" | grep -qF "Step 7 does (search available tools for a name containing the vendor"'
 
 # --- all three explicitly forbid calling a tool in this step, in their own words ---
 check "otel-backend forbids calling any MCP tool in this step" \
-  'grep -qiF "do not call any mcp tool in this step" "$BACKEND"'
+  'prose "$BACKEND" | grep -qiF "do not call any mcp tool in this step"'
 check "otel-evaluate forbids calling any MCP tool in this step" \
-  'grep -qF "**Never call any MCP tool in this step.**" "$EVAL"'
+  'prose "$EVAL" | grep -qF "**Never call any MCP tool in this step.**"'
 check "otel-collector forbids calling any MCP tool in this step" \
-  'grep -qiF "never attempted in this step" "$COLLECTOR"'
+  'prose "$COLLECTOR" | grep -qiF "never attempted in this step"'
 
 # Teeth: scan each command's ENTIRE Step 7 section specifically (not the whole file -- an MCP
 # tool call elsewhere, e.g. in a different command's unrelated step, must not fail this) for an
@@ -87,26 +88,26 @@ check "otel-evaluate detects the vendor from an existing infra/observability/<ve
 check "otel-collector detects the vendor the SAME way, not a different heuristic" \
   'grep -qF "infra/observability/<vendor>/" "$COLLECTOR" && grep -qF "backends.txt" "$COLLECTOR"'
 check "otel-collector explicitly refuses to guess the vendor from the exporter's endpoint hostname" \
-  'grep -qiF "inventing one from the" "$COLLECTOR" \
-   && grep -qiF "unverified vendor-to-hostname mapping" "$COLLECTOR"'
+  'prose "$COLLECTOR" | grep -qiF "inventing one from the" \
+   && prose "$COLLECTOR" | grep -qiF "unverified vendor-to-hostname mapping"'
 
 # --- otel-evaluate's gate (endpointConfigured) is a real scanner field, not invented ---
 check "teeth: endpointConfigured referenced by otel-evaluate's gate is a real scanner-defined field" \
   'grep -qF "endpointConfigured" "$EVAL" && grep -qF "\`endpointConfigured\`" "$SCANNER"'
 check "otel-evaluate skips the offer when no audited service has endpointConfigured:true" \
-  'grep -qF "endpointConfigured\` is \`false\` or \`null\`, skip this step too" "$EVAL"'
+  'prose "$EVAL" | grep -qF "endpointConfigured\` is \`false\` or \`null\`, skip this step too"'
 
 # --- otel-collector's gate (exporter has no headers/auth) references a real phrase from the
 #     SAME file's own Step 6, not a dangling or invented condition ---
 check "teeth: otel-collector's gate references the exact 'no credentials' phrase Step 6 prints" \
-  'grep -qF "exporter sends no credentials" "$COLLECTOR" \
-   && [ "$(grep -c "exporter sends no credentials" "$COLLECTOR")" -ge 2 ]'
+  'prose "$COLLECTOR" | grep -qF "exporter sends no credentials" \
+   && [ "$(prose "$COLLECTOR" | grep -oF "exporter sends no credentials" | wc -l)" -ge 2 ]'
 check "otel-collector skips the offer when the exporter carries no credentials" \
-  'grep -qF "If Step 6 printed the" "$COLLECTOR" && grep -qF "skip this step too" "$COLLECTOR"'
+  'prose "$COLLECTOR" | grep -qF "If Step 6 printed the" && prose "$COLLECTOR" | grep -qF "skip this step too"'
 
 # --- otel-backend names the concrete resource per vendor, never a generic word ---
 check "otel-backend names a concrete resource per vendor (not a generic placeholder)" \
-  'grep -qF "Grafana: \"the dashboard" "$BACKEND" && grep -qF "Dash0: \"the" "$BACKEND"'
+  'prose "$BACKEND" | grep -qF "Grafana: \"the dashboard" && prose "$BACKEND" | grep -qF "Dash0: \"the"'
 
 echo
 echo "vendor-mcp-offer: $pass passed, $fail failed"

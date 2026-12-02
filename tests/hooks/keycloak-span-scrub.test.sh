@@ -6,6 +6,7 @@
 # the trace backend, so the scrub is a precondition of the diff, in the skill and in the report.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -13,7 +14,8 @@ SKILL="skills/deployment-remediation/SKILL.md"
 GEN="agents/deployment-remediation-gen.md"
 GOLD="tests/snapshots/collector/otelcol-agent-keycloak-scrub.yaml.snap"
 SEC=$(sed -n '/^### Tracing exports credentials: scrub before enabling/,/^\*\*Logging\*\*/p' "$SKILL")   # captured once: grep -q + pipefail would race
-sk() { grep -qF -- "$1" <<<"$SEC"; }
+SEC_FLAT=$(flat <<<"$SEC")
+sk() { grep -qF -- "$1" <<<"$SEC_FLAT"; }
 
 check "skill has the credentials section, citing the issue" \
   'sk "### Tracing exports credentials: scrub before enabling (#197)"'
@@ -28,7 +30,7 @@ check "skill covers the already-enabled case as a live exposure" \
 check "skill raises span volume as a decision for the user, not in the diff" \
   'sk "**Volume is a choice, not a silent default.**" && sk "do not add it to the diff"'
 check "the sampler row no longer tells the generator to stay silent about volume" \
-  '! grep -qF "only propose overriding these if volume is a stated concern" "$SKILL"'
+  '! prose "$SKILL" | grep -qF "only propose overriding these if volume is a stated concern"'
 
 # The processor the skill shows is the processor the validated golden carries.
 skill_stmts=$(grep -E '^ +- delete_key\(attributes, "url\.(query|full)"\)' <<<"$SEC" | sed -E 's/<service\.name>/keycloak-auth/; s/ +/ /g' | sort)
@@ -44,13 +46,13 @@ check "the golden is validated by collector-validate.sh" \
 
 # The generator turns it into the report.
 check "generator checks whether a scrub already exists, and never reports one it cannot see" \
-  'grep -qF "span scrub already exists" "$GEN" && grep -qF "Never report \"scrubbed\" for a Collector you cannot see" "$GEN"'
+  'prose "$GEN" | grep -qF "span scrub already exists" && prose "$GEN" | grep -qF "Never report \"scrubbed\" for a Collector you cannot see"'
 check "report template has the required scrub section before the already-configured list" \
   '[ "$(grep -n "### Before applying: scrub credentials" "$GEN" | head -1 | cut -d: -f1)" -lt "$(grep -n "^### Already configured" "$GEN" | head -1 | cut -d: -f1)" ]'
 check "report template has a Decide section for volume and a three-state scrub status" \
-  'grep -qF "### Decide (not in the diff)" "$GEN" && grep -qF "receiving Collector not visible in this repo" "$GEN"'
+  'prose "$GEN" | grep -qF "### Decide (not in the diff)" && prose "$GEN" | grep -qF "receiving Collector not visible in this repo"'
 check "'nothing to propose' cannot hide the exposure when tracing is already on" \
-  'grep -qF "Except when \`KC_TRACING_ENABLED\` is already \`true\`" "$GEN" && grep -qF "must never hide it" "$GEN"'
+  'prose "$GEN" | grep -qF "Except when \`KC_TRACING_ENABLED\` is already \`true\`" && prose "$GEN" | grep -qF "must never hide it"'
 
 echo ""
 echo "Results: $pass passed, $fail failed"

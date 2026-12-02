@@ -15,25 +15,26 @@
 # belongs in prose, not in that table.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
 SKILL="skills/semconv-discipline/SKILL.md"
 
 check "lists all five current (non-deprecated) enum values" \
-  'grep -qF "\`create\`, \`send\`, \`receive\`, \`process\`, \`settle\`" "$SKILL"'
+  'prose "$SKILL" | grep -qF "\`create\`, \`send\`, \`receive\`, \`process\`, \`settle\`"'
 
 check "no longer lists the stale three-value set as if it were complete" \
-  '! grep -qF "\`messaging.operation.type\` — \`publish\`, \`receive\`, \`process\`" "$SKILL"'
+  '! prose "$SKILL" | grep -qF "\`messaging.operation.type\` — \`publish\`, \`receive\`, \`process\`"'
 
 check "notes publish is deprecated in favor of send" \
-  'grep -qF "\`publish\` → use \`send\` instead" "$SKILL"'
+  'prose "$SKILL" | grep -qF "\`publish\` → use \`send\` instead"'
 
 check "notes deliver is deprecated in favor of process" \
-  'grep -qF "\`deliver\` → use \`process\` instead" "$SKILL"'
+  'prose "$SKILL" | grep -qF "\`deliver\` → use \`process\` instead"'
 
 check "explains why this does not belong in the OLD->NEW attribute-rename table" \
-  'grep -qF "not belong in the OLD" "$SKILL" && grep -qF "not attribute names" "$SKILL"'
+  'prose "$SKILL" | grep -qF "not belong in the OLD" && prose "$SKILL" | grep -qF "not attribute names"'
 
 check "teeth: publish/send/deliver/process were NOT added as a markdown table row drift_check would parse" \
   'python3 -c "

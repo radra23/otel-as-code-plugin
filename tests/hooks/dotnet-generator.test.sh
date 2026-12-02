@@ -9,6 +9,7 @@
 # tests/e2e/dotnet-placement.sh is the build-level proof for #182.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -16,8 +17,8 @@ GEN="agents/instrumentation-gen.md"
 CMD="commands/otel-instrument.md"
 source tests/hooks/lib/step8-languages.sh   # step8_languages, read by meaning (#259)
 GOLD="tests/snapshots/instrument/dotnet/OpenTelemetry.cs"
-NET=$(sed -n '/^## .NET (code-based SDK)/,/^## Go (manual SDK wiring)/p' "$GEN")   # captured once: grep -q + pipefail would race
-STEP2=$(sed -n '/^3\. Validate the chosen service before generating/,/^4\. Derive/p' "$CMD")
+NET=$(sed -n '/^## .NET (code-based SDK)/,/^## Go (manual SDK wiring)/p' "$GEN" | flat)   # captured once: grep -q + pipefail would race
+STEP2=$(sed -n '/^3\. Validate the chosen service before generating/,/^4\. Derive/p' "$CMD" | flat)
 net() { grep -qF -- "$1" <<<"$NET"; }
 step2() { grep -qF -- "$1" <<<"$STEP2"; }
 
@@ -51,11 +52,11 @@ check "generator no longer says the exporter defaults to localhost with nothing 
 check "the logs add-on is gated on the endpoint too" \
   'net "if (!string.IsNullOrWhiteSpace(builder.Configuration[\"OTEL_EXPORTER_OTLP_ENDPOINT\"]))"'
 check "Step 8 groups .NET with the languages that export nowhere until configured" \
-  'step8_languages silent "$CMD" | grep -qxF .NET && ! grep -qF "The .NET OTLP exporter and the" "$CMD"'
+  'step8_languages silent "$CMD" | grep -qxF .NET && ! prose "$CMD" | grep -qF "The .NET OTLP exporter and the"'
 
 # ---- #186 refusal ----
 check "refusal sentence is language-neutral and no longer names a Node SDK bootstrap" \
-  'step2 "server-side SDK bootstrap for a browser bundle" && ! grep -qF "Generating a Node SDK bootstrap" "$CMD"'
+  'step2 "server-side SDK bootstrap for a browser bundle" && ! prose "$CMD" | grep -qF "Generating a Node SDK bootstrap"'
 check "refusal points a workload with no source to /otel-remediate" \
   'step2 "/otel-remediate --service <id> proposes the deployment-config change instead"'
 check "refusal points every other in-scope refusal to /otel-evaluate, and gives a browser bundle no pointer" \

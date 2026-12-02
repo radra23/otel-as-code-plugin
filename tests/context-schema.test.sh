@@ -9,6 +9,7 @@
 #   - The slim directory build ships it, since write_context.py fails without it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 SCHEMA=scripts/context-schema.json
@@ -20,8 +21,8 @@ parity() {
   python3 - "$1" "$SCANNER" <<'PY'
 import json, re, sys
 schema = json.load(open(sys.argv[1]))
-text = open(sys.argv[2], encoding="utf-8").read()
-section = text.split("## Cache ownership contract", 1)[1].split("\nMatch services between", 1)[0]
+text = re.sub(r"\s+", " ", open(sys.argv[2], encoding="utf-8").read())  # one line: wrap-independent (#259)
+section = text.split("## Cache ownership contract", 1)[1].split(" Match services between", 1)[0]
 blocks = {"scanner": section.split("**Scanner-owned", 1)[1].split("**User-owned", 1)[0],
           "user": section.split("**User-owned", 1)[1]}
 
@@ -69,7 +70,7 @@ check "parity catches a field the prose names that the schema dropped (teeth)" '
 
 # The scanner reads the file, and every command that dispatches it passes the path.
 check "the scanner declares contextSchemaPath, and what it does when the file cannot be read" \
-  'grep -qF -- "- \`contextSchemaPath\` — the absolute path to \`scripts/context-schema.json\`" $SCANNER && grep -qF "Never drop a field because you could not tell who owns it." $SCANNER'
+  'prose "$SCANNER" | grep -qF -- "- \`contextSchemaPath\` — the absolute path to \`scripts/context-schema.json\`" && prose "$SCANNER" | grep -qF "Never drop a field because you could not tell who owns it."'
 check "the contract no longer restates the owner lists (no field-list bullets under Scanner-owned)" \
   '! awk "/^\*\*Scanner-owned/{on=1;next} /^\*\*User-owned/{on=0} on" $SCANNER | grep -q "^- "'
 for c in $(grep -l "otel-as-code:repo-context-scanner" commands/*.md); do

@@ -6,6 +6,7 @@
 # generated module validated depended on the model going beyond its instructions.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
+source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
 pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 
@@ -26,29 +27,29 @@ for b in $BLOCKS; do
     'grep -qE "^  $b *\{" <<<"$SLO_SECTION"'
 done
 check "terraform-patterns says omitting a required block fails validate, with the real error text" \
-  'grep -qF "Insufficient destination_datasource blocks" "$SKILL"'
+  'prose "$SKILL" | grep -qF "Insufficient destination_datasource blocks"'
 check "terraform-patterns defines the shared prometheus_datasource_uid variable the SLO uses" \
   'grep -qF "variable \"prometheus_datasource_uid\"" <<<"$SLO_SECTION" && grep -qF "uid = var.prometheus_datasource_uid" <<<"$SLO_SECTION"'
 check "terraform-gen names destination_datasource in its Grafana instructions" \
-  'grep -qF "destination_datasource { uid = var.prometheus_datasource_uid }" "$GEN"'
+  'prose "$GEN" | grep -qF "destination_datasource { uid = var.prometheus_datasource_uid }"'
 
 # --- #167: Grafana Cloud vs self-hosted ---
 CMD="commands/otel-backend.md"
 GOLD_SH="tests/snapshots/grafana-selfhosted/main.tf.snap"
 
 check "terraform-gen takes grafanaFlavor as an input, Grafana-only, default cloud" \
-  'grep -qF "\`grafanaFlavor\` (\`cloud\` | \`self-hosted\`, Grafana only, default \`cloud\`)" "$GEN"'
+  'prose "$GEN" | grep -qF "\`grafanaFlavor\` (\`cloud\` | \`self-hosted\`, Grafana only, default \`cloud\`)"'
 check "terraform-gen's Grafana section gates grafana_slo on cloud and never emits it for self-hosted" \
-  'grep -qF "\`cloud\`: also include \`grafana_slo\`" "$GEN" \
-   && grep -qF "\`self-hosted\`: do NOT emit \`grafana_slo\` at all" "$GEN" \
-   && grep -qF "Never emit \`grafana_slo\`" "$GEN" \
-   && grep -qF "for \`self-hosted\`, even if the caller omits" "$GEN"'
+  'prose "$GEN" | grep -qF "\`cloud\`: also include \`grafana_slo\`" \
+   && prose "$GEN" | grep -qF "\`self-hosted\`: do NOT emit \`grafana_slo\` at all" \
+   && prose "$GEN" | grep -qF "Never emit \`grafana_slo\`" \
+   && prose "$GEN" | grep -qF "for \`self-hosted\`, even if the caller omits"'
 check "terraform-patterns documents the self-hosted burn-rate alternative with the 14.4x SRE constant" \
-  'grep -qF "### Self-hosted alternative: burn-rate alert" "$SKILL" && grep -qF "14.4" "$SKILL"'
+  'prose "$SKILL" | grep -qF "### Self-hosted alternative: burn-rate alert" && grep -qF "14.4" "$SKILL"'
 check "terraform-patterns says grafana_slo is Cloud-only, not assumed for self-hosted" \
-  'grep -qi "Cloud only" "$SKILL" && grep -qF "grafana.com/docs/grafana-cloud" "$SKILL"'
+  'prose "$SKILL" | grep -qi "Cloud only" && grep -qF "grafana.com/docs/grafana-cloud" "$SKILL"'
 check "otel-backend defines --self-hosted and refuses it for any vendor other than grafana" \
-  'grep -qF -- "--self-hosted" "$CMD" && grep -qF "only applies to grafana" "$CMD"'
+  'grep -qF -- "--self-hosted" "$CMD" && prose "$CMD" | grep -qF "only applies to grafana"'
 check "otel-backend passes grafanaFlavor to terraform-gen" \
   'grep -qF "grafanaFlavor" "$CMD"'
 

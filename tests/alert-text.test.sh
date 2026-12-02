@@ -70,7 +70,9 @@ for path, backend, start, name_re in GOLDENS:
 # The generator's own list of alerts per backend ("Include: ... <resource> (...)") names the
 # same kinds its golden has: a list that promises an alert the golden lacks is how the Grafana
 # generator asked for a p99 rule that no golden or test had.
-gen = open("agents/terraform-gen.md", encoding="utf-8").read()
+# Each paragraph on one line (#259): the list matches wherever its lines wrap, and never runs into
+# the next paragraph.
+gen = re.sub(r"(?<!\n)[ \t]*\n[ \t]*(?!\n)", " ", open("agents/terraform-gen.md", encoding="utf-8").read())
 for resource, path in [
     ("grafana_rule_group", "tests/snapshots/grafana/main.tf.snap"),
     ("datadog_monitor", "tests/snapshots/datadog/main.tf.snap"),
