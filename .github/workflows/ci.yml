@@ -1050,6 +1050,20 @@ jobs:
 
       - name: Validate snapshot modules
         run: |
+          # terraform init downloads providers from GitHub-hosted releases; a 500 there failed this
+          # job twice (#403, #404) with nothing wrong in the module. Retry init only, three tries;
+          # validate is never retried, so a real schema error still fails the job.
+          tf_init() {
+            local log; log=$(mktemp)
+            for attempt in 1 2 3; do
+              if terraform -chdir="$1" init -backend=false -input=false > "$log" 2>&1; then
+                tail -5 "$log"; return 0
+              fi
+              echo "::warning::terraform init failed (attempt $attempt of 3)"; tail -5 "$log"
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 15))
+            done
+            return 1
+          }
           found=0
           # Vendor list comes from backends.txt (single source of truth).
           mapfile -t vendors < backends.txt
@@ -1061,7 +1075,7 @@ jobs:
               # Copy snap to a temp dir for validation
               tmp=$(mktemp -d)
               cp "$snap_dir"/*.tf.snap "$tmp/main.tf"
-              terraform -chdir="$tmp" init -backend=false -input=false 2>&1 | tail -5
+              tf_init "$tmp"
               terraform -chdir="$tmp" validate
               rm -rf "$tmp"
             else
@@ -1079,9 +1093,23 @@ jobs:
 
       - name: Validate grafana-selfhosted snapshot (#167 — not a backends.txt vendor, validated separately)
         run: |
+          # terraform init downloads providers from GitHub-hosted releases; a 500 there failed this
+          # job twice (#403, #404) with nothing wrong in the module. Retry init only, three tries;
+          # validate is never retried, so a real schema error still fails the job.
+          tf_init() {
+            local log; log=$(mktemp)
+            for attempt in 1 2 3; do
+              if terraform -chdir="$1" init -backend=false -input=false > "$log" 2>&1; then
+                tail -5 "$log"; return 0
+              fi
+              echo "::warning::terraform init failed (attempt $attempt of 3)"; tail -5 "$log"
+              [ "$attempt" -lt 3 ] && sleep $((attempt * 15))
+            done
+            return 1
+          }
           tmp=$(mktemp -d)
           cp tests/snapshots/grafana-selfhosted/main.tf.snap "$tmp/main.tf"
-          terraform -chdir="$tmp" init -backend=false -input=false 2>&1 | tail -5
+          tf_init "$tmp"
           terraform -chdir="$tmp" validate
           rm -rf "$tmp"
 
