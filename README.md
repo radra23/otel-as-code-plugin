@@ -618,6 +618,9 @@ the model as guidance after the write.
   picked otel-as-code for 9 of the 10 OpenTelemetry requests every time. It missed "add a span
   around the checkout function" and routed a slow-checkout question that asks to instrument the
   service; see [`evals/routing/README.md`](https://github.com/radra23/otel-as-code-plugin/blob/main/evals/routing/README.md).
+- **Commands.** Copilot lists each command as a skill of the same name: `/otel-instrument` is the
+  `otel-instrument` skill, whose steps the model follows inline. There is no `otel-as-code`
+  program to run with `npx`; in the routing eval Copilot once tried one. Seen only in those runs.
 
 **VS Code.** GitHub's docs say Copilot in VS Code uses the same hooks as Copilot CLI. Nobody has
 run this plugin there, and the CLI already behaved differently from those docs in two places
