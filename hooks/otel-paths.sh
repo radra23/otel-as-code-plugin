@@ -45,7 +45,7 @@ OTEL_LOCAL_STACK_FIXED_NAMES=(otel-local.compose.yaml otel-local.env)
 # the two names). It is per service like a bootstrap, and /otel-uninstrument removes it with the
 # bootstrap, but it is NOT a bootstrap: it gets its own accessor (otel_test_globs) so that
 # /otel-instrument's "is there a bootstrap already?" scan never mistakes a test for one.
-OTEL_TEST_FIXED_NAMES=(otel.test.cjs test_otel.py)
+OTEL_TEST_FIXED_NAMES=(otel.test.cjs test_otel.py otel_test.go)
 OTEL_FIXED_NAMES=("${OTEL_BOOTSTRAP_FIXED_NAMES[@]}" "${OTEL_COLLECTOR_FIXED_NAMES[@]}" "${OTEL_LOCAL_STACK_FIXED_NAMES[@]}" "${OTEL_TEST_FIXED_NAMES[@]}")
 
 # otel_is_generated_basename <basename> — true when the basename is one this plugin
