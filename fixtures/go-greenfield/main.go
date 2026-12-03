@@ -1,7 +1,7 @@
 // search-api — a minimal greenfield net/http service.
 //
-// Carries the documented /otel-instrument wiring lines (InitOtel + otelhttp.NewHandler, and the
-// optional logs lines between the "otel logs wiring" markers);
+// Carries the documented /otel-instrument wiring lines (InitOtel + ShutdownOnSignal +
+// otelhttp.NewHandler, and the optional logs lines between the "otel logs wiring" markers);
 // tracing.go (which defines InitOtel) is dropped in from tests/snapshots/instrument/go by the
 // e2e harness's run.sh, assembling the instrumented state /otel-instrument would leave behind.
 package main
@@ -31,6 +31,10 @@ func main() {
 		OtelSlogHandler(),                   // the same records, to OpenTelemetry
 	)))
 	// otel logs wiring end
+
+	// flush on SIGTERM/Ctrl-C: the defers above never run then (#414). Without the logs lines,
+	// the printed form is ShutdownOnSignal(shutdown).
+	ShutdownOnSignal(shutdown, logsShutdown)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
