@@ -24,6 +24,10 @@ text = open(sys.argv[1], encoding="utf-8").read()
 out, n = re.subn(r"\t// otel logs wiring begin.*?// otel logs wiring end\n\n", "", text, flags=re.S)
 if n != 1:
     sys.exit(f"expected one 'otel logs wiring' block in the fixture's main.go, found {n}")
+# With no logs lines, the printed signal line flushes the one provider shutdown (#414).
+out, n = re.subn(r"ShutdownOnSignal\(shutdown, logsShutdown\)", "ShutdownOnSignal(shutdown)", out)
+if n != 1:
+    sys.exit(f"expected one ShutdownOnSignal(shutdown, logsShutdown) in the fixture's main.go, found {n}")
 open(sys.argv[2], "w", encoding="utf-8").write(out)
 PY
 cp "$SRC/tests/snapshots/instrument/go/legacy/go.mod" "$SRC/tests/snapshots/instrument/go/legacy/go.sum" "$WORK/"

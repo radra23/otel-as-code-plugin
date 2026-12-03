@@ -1661,8 +1661,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	otelruntime "go.opentelemetry.io/contrib/instrumentation/runtime"
@@ -1761,6 +1765,43 @@ func InitOtel(ctx context.Context) (shutdown func(context.Context) error, err er
 	}
 
 	return shutdown, nil
+}
+
+// ShutdownOnSignal flushes telemetry when the process is told to stop. A server blocks in
+// ListenAndServe, and on SIGTERM (a pod stop, a rolling deploy, docker stop) or Ctrl-C Go
+// ends the process without running main's deferred calls, so `defer shutdown(...)` alone
+// loses the spans and metrics not exported yet. Call it once, right after InitOtel, in a
+// service that does not handle these signals itself: on the first one it runs every
+// shutdown func given (at most 5 seconds in all, so a collector that is down cannot hold up
+// the stop), then raises the same signal again, so the process ends exactly as it would
+// have without this. A service with its own signal handling must not call it: call shutdown
+// after its own server has stopped instead.
+func ShutdownOnSignal(shutdowns ...func(context.Context) error) {
+	var watch []os.Signal
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		if !signal.Ignored(s) { // a signal the process was started to ignore stays ignored
+			watch = append(watch, s)
+		}
+	}
+	if len(watch) == 0 {
+		return
+	}
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, watch...)
+	go func() {
+		sig := <-sigs
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		for _, fn := range shutdowns {
+			if err := fn(ctx); err != nil {
+				fmt.Fprintf(os.Stderr, "otel: flushing telemetry on %v: %v\n", sig, err)
+			}
+		}
+		cancel()
+		signal.Reset(watch...)
+		if p, err := os.FindProcess(os.Getpid()); err != nil || p.Signal(sig) != nil {
+			os.Exit(1)
+		}
+	}()
 }
 
 // ---------------------------------------------------------------------------
@@ -1929,11 +1970,25 @@ if err != nil {
 	log.Fatalf("failed to initialize otel: %v", err)
 }
 defer shutdown(context.Background())
+ShutdownOnSignal(shutdown) // flush on SIGTERM/Ctrl-C: the defer above never runs then
 
 mux = otelhttp.NewHandler(mux, "<SERVICE_NAME>")   // wrap before http.ListenAndServe
 ```
+
+**The `ShutdownOnSignal` line, and when NOT to print it (#414).** A server blocks in
+`ListenAndServe`; on SIGTERM (every pod stop and rolling deploy) Go ends the process without
+running `main`'s deferred calls, so `defer shutdown(...)` alone loses the spans still batched (up to
+5 s) and the metrics since the last export (up to 60 s). `ShutdownOnSignal` flushes on the signal,
+bounded to 5 s, and then raises the same signal again, so the process ends exactly as it did
+before. Read the entry file first: if it already handles signals (`signal.Notify`,
+`signal.NotifyContext`), do NOT print the line, because a second handler would end the process in
+the middle of the service's own graceful drain. Print instead, in its place:
+`// After your server has stopped (where your signal handling ends), call shutdown(ctx) with a
+// timeout, so the last spans and metrics are flushed before the process exits.` Never write
+either into the user's source.
 ```go
-// Optional: OTel logs. Add alongside the lines above (needs Go 1.26 for slog.NewMultiHandler):
+// Optional: OTel logs. Add alongside the lines above (needs Go 1.26 for slog.NewMultiHandler),
+// and pass logsShutdown to the ShutdownOnSignal line too: ShutdownOnSignal(shutdown, logsShutdown)
 logsShutdown, _ := InitOtelLogs(context.Background())
 defer logsShutdown(context.Background())
 slog.SetDefault(slog.New(slog.NewMultiHandler(
@@ -1983,7 +2038,10 @@ Wire it up:
        shutdown, err := InitOtel(context.Background())
        if err != nil { log.Fatalf("failed to initialize otel: %v", err) }
        defer shutdown(context.Background())
+       ShutdownOnSignal(shutdown) // flush on SIGTERM/Ctrl-C: the defer above never runs then
        mux = otelhttp.NewHandler(mux, "<SERVICE_NAME>")   // wrap before http.ListenAndServe
+     <If main.go already handles signals, replace the ShutdownOnSignal line with the
+      "call shutdown(ctx) after your server has stopped" comment; see the printed wiring rule.>
   3. go build ./...   (verifies the wiring compiles)
 
 Still required:

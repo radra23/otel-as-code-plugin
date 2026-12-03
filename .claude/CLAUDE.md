@@ -80,8 +80,9 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   (#321) builds the service and starts it the same way, but the Go bootstrap exports OTLP over
   gRPC only, so the test runs an OTLP/gRPC receiver (`go.opentelemetry.io/proto/otlp` and
   `google.golang.org/grpc`, already in the service's `go.sum` through the exporters); it waits with
-  short export intervals instead of relying on a flush at exit, because the generated Go wiring
-  only shuts the SDK down through `defer` in `main`, which SIGTERM skips. A
+  short export intervals instead of relying on a flush at exit (a Go service only flushes on
+  SIGTERM through the printed `ShutdownOnSignal(shutdown)` line, #414, and the test should not
+  depend on the user having pasted it). A
   change to any template is proven in `tests/e2e/telemetry-test.sh`, which runs the generated
   tests on real apps and requires them to FAIL, naming the gap, when instrumentation is removed.
   FastAPI 0.142.0 and later makes its own request span whenever a provider is registered, so
@@ -108,6 +109,14 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   moves. Process and runtime only: never turn on host-wide `system.*` metrics from a bootstrap.
   The trace-flow e2e asserts one runtime metric per language from the Collector's `file/metrics`
   exporter (`tests/e2e/assert-metrics.sh`); it runs in Docker, so only CI proves it.
+- Go and SIGTERM (#414): a server blocks in `ListenAndServe`, and on SIGTERM Go ends the process
+  without running `main`'s deferred calls, so `defer shutdown(...)` alone lost the last spans and
+  metrics on every pod stop. `tracing.go`'s `ShutdownOnSignal` flushes on SIGTERM/SIGINT (5 s
+  bound), then raises the same signal again so the process ends as it would have, and leaves a
+  signal the process started ignoring alone; the printed wiring calls it, except for a `main.go`
+  that handles signals itself (a second handler would end its graceful drain early).
+  `tests/e2e/go-sigterm-flush.sh` (no Docker) requires the last request's span and duration
+  metric after a SIGTERM, and that the same stop loses them without the line.
 - Go pins: the golden is on OpenTelemetry Go v1.47 (Go 1.26, logs Stable, `otel.SetLoggerProvider`;
   `InitOtelLogsBeta` kept as a deprecated wrapper). v1.47 dropped Go 1.25, so a project whose
   `go.mod` declares `go 1.25` or older gets the v1.46 line by three documented substitutions

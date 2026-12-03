@@ -313,6 +313,20 @@ jobs:
       - name: The same with the --experimental bootstrap (adds the logs pipeline)
         run: TRACING_PY="$PWD/tests/snapshots/instrument/python/tracing.experimental.py" bash tests/e2e/python-sigterm-flush.sh
 
+  go-sigterm-flush:
+    name: Go SIGTERM flush (#414)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: bash tests/e2e/go-sigterm-flush.sh
+
   nextjs-sigterm-flush:
     name: Next.js SIGTERM flush (#173)
     runs-on: ubuntu-latest
