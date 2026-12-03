@@ -9,6 +9,9 @@
 #     with the project's own tsc before it runs.
 #   - Python: fixtures/python-greenfield + the golden tracing.py; a span around a FastAPI route
 #     handler, which must keep its signature (the request body still validates).
+#   - Go: tests/enrich/go-app + the golden tracing.go, go.mod and go.sum; spans around a net/http
+#     handler (from the request's context), a func and a method (from their ctx), built with the
+#     real go.opentelemetry.io/otel the golden pins, behind otelhttp (#321).
 # Asserts, reading back the way /otel-enrich does (scripts/lgtm_check.py span, Tempo through
 # Grafana's datasource proxy): each span arrives, nested where the code nests it; a thrown error
 # is recorded on the span and still reaches the caller; and `enrich.py remove` restores every file
@@ -18,7 +21,8 @@
 # emits the counter and the histogram the Grafana golden has panels for, and the panels' OWN
 # queries, read out of tests/snapshots/grafana/main.tf.snap, must return data from the stack's
 # Prometheus. The Python app does the same against the documented query shapes.
-# Needs Docker with compose, Node 18+, Python 3.9+ with venv, and network for the image, npm and pip.
+# Needs Docker with compose, Node 18+, Python 3.9+ with venv, Go 1.26+, and network for the image,
+# npm, pip and the Go module proxy.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SRC=$PWD
@@ -212,6 +216,45 @@ out=$(span --service enrich-inventory --name inventory.reserve_stock) && ! print
 enrich remove --root . >/dev/null
 cmp -s app.py "$WORK/app.before.py" \
   && ok "python: enrich.py remove restored app.py byte for byte" || bad "python: app.py differs after removal"
+
+# ---------------------------------------------------------------- Go
+mkdir -p "$WORK/go"
+cp "$SRC"/tests/enrich/go-app/*.go "$WORK/go/"
+cp "$SRC/tests/snapshots/instrument/go/tracing.go" "$SRC/tests/snapshots/instrument/go/go.mod" \
+   "$SRC/tests/snapshots/instrument/go/go.sum" "$WORK/go/"
+cd "$WORK/go"
+cp -R "$WORK/go" "$WORK/go-before"
+GOR=orders.go
+out=$(enrich span --root . --file $GOR --function HandleCheckout --span-name orders.handle --tracer-name enrich-go-orders)
+printf '%s' "$out" | grep -q "^dependency:" && bad "go: a dependency note although the golden go.mod requires go.opentelemetry.io/otel" \
+  || ok "go: no dependency note (the golden go.mod already requires go.opentelemetry.io/otel)"
+enrich span --root . --file $GOR --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders >/dev/null
+enrich span --root . --file $GOR --function loadLines --span-name orders.loadLines --tracer-name enrich-go-orders >/dev/null
+enrich span --root . --file $GOR --function Store.Total --span-name orders.total --tracer-name enrich-go-orders >/dev/null
+go build -o "$WORK/go-app" . && ok "go: the enriched app builds against the pinned go.opentelemetry.io/otel" \
+  || bad "go: go build failed on the enriched app"
+go vet . && ok "go: go vet is clean on the enriched code" || bad "go: go vet reports the enriched code"
+(set -a; . "$WORK/stack/otel-local.env"; set +a; export OTEL_SERVICE_NAME=enrich-go-orders PORT=8901; exec "$WORK/go-app") \
+  > app.log 2>&1 & APP_PID=$!
+for _ in $(seq 1 30); do curl -fsS http://localhost:8901/health >/dev/null 2>&1 && break; sleep 1; done
+body=$(curl -fsS "http://localhost:8901/checkout?cart=c1")
+[ "$(printf '%s' "$body" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["status"], d["totalCents"])')" = "confirmed 900" ] \
+  && ok "go: the enriched handler still returns the same values" || { bad "go: response changed: $body"; cat app.log; }
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8901/checkout?cart=")
+[ "$code" = 400 ] && ok "go: a returned error still reaches the caller (HTTP 400)" || bad "go: expected 400 for an empty cart, got $code"
+stop    # SIGTERM: main returns and the bootstrap's deferred shutdown flushes the spans
+span --service enrich-go-orders --name orders.loadLines --parent orders.checkout \
+  && ok "go: orders.loadLines arrived, nested under orders.checkout" || bad "go: orders.loadLines missing or not under orders.checkout"
+span --service enrich-go-orders --name orders.total --parent orders.checkout \
+  && ok "go: orders.total (a method) arrived, nested under orders.checkout" || bad "go: orders.total missing or not under orders.checkout"
+span --service enrich-go-orders --name orders.checkout --parent orders.handle \
+  && ok "go: orders.checkout arrived, nested under the handler's span (r.WithContext)" || bad "go: orders.checkout missing or not under orders.handle"
+out=$(span --service enrich-go-orders --name orders.handle) && ! printf '%s' "$out" | grep -q "a root span" \
+  && ok "go: orders.handle arrived, inside the request's trace (otelhttp's server span)" || { bad "go: orders.handle missing or a root span"; echo "$out"; cat app.log; }
+enrich remove --root . >/dev/null
+rm -f app.log
+diff -r "$WORK/go-before" "$WORK/go" >/dev/null \
+  && ok "go: enrich.py remove restored every file byte for byte" || { bad "go: files differ after removal"; diff -r "$WORK/go-before" "$WORK/go" | head; }
 
 [ "$failed" -eq 0 ] && echo "ENRICH E2E PASS: every added span reached the local stack, and removal restored the code"
 exit "$failed"
