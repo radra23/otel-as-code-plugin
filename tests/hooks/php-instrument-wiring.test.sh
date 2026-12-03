@@ -80,8 +80,10 @@ check "generator prints the PECL extension + php.ini step as a host change it ca
    && prose "$GEN" | grep -qiF "this plugin cannot touch the host"'
 check "generator says how far the PHP bootstrap is runtime-verified, and what is not run" \
   'prose "$GEN" | grep -qF "This file is only partly runtime-verified." && prose "$GEN" | grep -qF "runs the metrics export."'
+# Asserted on the golden only (#259): "golden telemetry.php is the generator's template, filled in"
+# below holds the template to the same text.
 check "the bootstrap sets the propagator (OTEL_PROPAGATORS through PropagatorFactory), in the template and the golden" \
-  'grep -qF "        ->withPropagator((new PropagatorFactory())->create());" "$GOLD/telemetry.php" && grep -qF "        ->withPropagator((new PropagatorFactory())->create());" "$GEN" && grep -qxF "use OpenTelemetry\SDK\Propagation\PropagatorFactory;" "$GOLD/telemetry.php"'
+  'grep -qF "        ->withPropagator((new PropagatorFactory())->create());" "$GOLD/telemetry.php" && grep -qxF "use OpenTelemetry\SDK\Propagation\PropagatorFactory;" "$GOLD/telemetry.php"'
 check "the Symfony summary puts the extension before composer update, and says why" \
   'prose "$GEN" | grep -qF "followed by: \"Do step 2 first. opentelemetry-auto-symfony requires" && prose "$GEN" | grep -qF "ext-opentelemetry, so Composer refuses this step on a machine without the extension."'
 check "for Symfony the generator adds the two PSR implementations and names them in step 1 (else bump-after-update fails the step)" \
