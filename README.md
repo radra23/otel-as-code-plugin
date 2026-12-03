@@ -52,7 +52,7 @@ traces print in your terminal instead. The same steps one at a time are in
 - **Tracing set up for each service**, in Node.js, Python, Java, .NET, Go, Ruby, Rust or PHP.
   Requests, errors and timings are recorded without you writing any of it.
 - **Your own functions and business numbers tracked**, such as "orders placed" or "time to pay"
-  (`/otel-enrich`; Node.js and Python today, and Go spans and metrics).
+  (`/otel-enrich`; Node.js and Python today, Go spans and metrics, and Java spans).
 - **A test that fails when the tracing goes missing**, so a refactor can't silently break it
   (`/otel-test`; Node.js, Python and Go today).
 - **Dashboards and alerts as code**, for Grafana, Datadog, New Relic or Dash0.
@@ -96,7 +96,7 @@ Every command, and what it does for you. Arguments and flags are in
 | | `/otel-instrument` | Sets up tracing for one service. It adds a setup file; your own source files are left alone |
 | | `/otel-local` | Starts a free dashboard on your machine (Docker) and shows where your traces, logs and metrics are. `--down` stops it |
 | **Go further** | `/otel-business-attrs` | Confirms with you what each service is called, who owns it, and which business numbers are worth tracking |
-| | `/otel-enrich` | Tracks one of your own functions, the business numbers you confirmed, or database and queue calls that were missed (Node.js, Python; Go spans and metrics). It shows you the change first |
+| | `/otel-enrich` | Tracks one of your own functions, the business numbers you confirmed, or database and queue calls that were missed (Node.js, Python; Go spans and metrics; Java spans). It shows you the change first |
 | | `/otel-test` | Writes a test that fails when the tracing goes missing (Node.js, Python, Go) |
 | | `/otel-evaluate` | Already have OpenTelemetry? Reviews it and lists what is missing or out of date. Changes nothing |
 | | `/otel-collector` | Writes the config for the OpenTelemetry Collector, the program that receives your traces and passes them on to a vendor |
@@ -467,7 +467,7 @@ images) can get a deployment-config diff from `/otel-remediate` instead; v1 cove
 | `/otel-evaluate` | Read-only audit of existing OTel: coverage gaps, semconv conformance, cardinality risks |
 | `/otel-collector [agent\|gateway]` | Generate an `otelcol-contrib` config |
 | `/otel-backend <vendor>` | Generate Terraform for `grafana`, `datadog`, `newrelic`, or `dash0` |
-| `/otel-enrich <file>:<function>` | Add a span around one of your own functions (Node.js, TypeScript included, and Python): an in-place edit, shown as a diff first, insert-only between markers |
+| `/otel-enrich <file>:<function>` | Add a span around one of your own functions (Node.js, TypeScript included, Python, Go, and Java through the agent's `@WithSpan`): an in-place edit, shown as a diff first, insert-only between markers |
 | `/otel-enrich --business` | Emit the business metrics you confirmed (counters, histograms, gauges) where your code owns the value, so the panels `/otel-backend` generated for them have data |
 | `/otel-enrich --clients` | Check which database and queue clients are actually traced, turn on the instrumentation package for one that is not (Python), and add a client span where no package exists. One client span per call, never two |
 | `/otel-test` | Generate a test that fails when the service's telemetry goes missing: one request, asserting its span, the spans `/otel-enrich` added and the confirmed business metrics (Node.js, Python, Go). No backend needed |
