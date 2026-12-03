@@ -412,7 +412,7 @@ jobs:
   # call, from the package (Python: sqlite3, SQLAlchemy, Redis) or from the span around the calling
   # function (Node.js, node:sqlite). Redis is a service container; everything else needs no server.
   enrich-clients:
-    name: /otel-enrich edits (JS, TS, Python) and --clients one client span per call
+    name: /otel-enrich edits (JS, TS, Python, Go) and --clients one client span per call
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:

@@ -10,8 +10,9 @@
 #   - Python: fixtures/python-greenfield + the golden tracing.py; a span around a FastAPI route
 #     handler, which must keep its signature (the request body still validates).
 #   - Go: tests/enrich/go-app + the golden tracing.go, go.mod and go.sum; spans around a net/http
-#     handler (from the request's context), a func and a method (from their ctx), built with the
-#     real go.opentelemetry.io/otel the golden pins, behind otelhttp (#321).
+#     handler (from the request's context), a func and a method (from their ctx), and the counter
+#     and the histogram, built with the real go.opentelemetry.io/otel the golden pins, behind
+#     otelhttp (#321).
 # Asserts, reading back the way /otel-enrich does (scripts/lgtm_check.py span, Tempo through
 # Grafana's datasource proxy): each span arrives, nested where the code nests it; a thrown error
 # is recorded on the span and still reaches the caller; and `enrich.py remove` restores every file
@@ -231,6 +232,11 @@ printf '%s' "$out" | grep -q "^dependency:" && bad "go: a dependency note althou
 enrich span --root . --file $GOR --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders >/dev/null
 enrich span --root . --file $GOR --function loadLines --span-name orders.loadLines --tracer-name enrich-go-orders >/dev/null
 enrich span --root . --file $GOR --function Store.Total --span-name orders.total --tracer-name enrich-go-orders >/dev/null
+GRET='return map[string]any{"cartId"'
+metric --root . --file $GOR --function Checkout --at "$(ln_of $GOR "$GRET")" --where before \
+  --name com.example.checkout.order_placed --meter-name enrich-go-orders >/dev/null
+metric --root . --file $GOR --function Checkout --at "$(ln_of $GOR "$GRET")" --where before \
+  --name com.example.checkout.payment_duration --value "float64(len(lines)) / 1000" --meter-name enrich-go-orders >/dev/null
 go build -o "$WORK/go-app" . && ok "go: the enriched app builds against the pinned go.opentelemetry.io/otel" \
   || bad "go: go build failed on the enriched app"
 go vet . && ok "go: go vet is clean on the enriched code" || bad "go: go vet reports the enriched code"
@@ -242,6 +248,18 @@ body=$(curl -fsS "http://localhost:8901/checkout?cart=c1")
   && ok "go: the enriched handler still returns the same values" || { bad "go: response changed: $body"; cat app.log; }
 code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8901/checkout?cart=")
 [ "$code" = 400 ] && ok "go: a returned error still reaches the caller (HTTP 400)" || bad "go: expected 400 for an empty cart, got $code"
+# Business metrics, while the app is still exporting (every 5 s with otel-local.env).
+go_ok() { curl -fsS -o /dev/null "http://localhost:8901/checkout?cart=c1"; }
+go_ok; go_ok; sleep 7; go_ok; go_ok
+GO_JOB="storefront/enrich-go-orders"
+panel_ok "go: the golden counter panel's query returns data" \
+  "$(golden_expr com_example_checkout_order_placed_total "$GO_JOB")" "com_example_checkout.*" --positive
+panel_ok "go: the golden histogram panel's p50 query returns a duration well under a second" \
+  "$(golden_expr 'histogram_quantile(0.50, sum(rate(com_example_checkout_payment_duration' "$GO_JOB")" "com_example_checkout.*" --positive --max 0.1
+out=$(python3 "$SRC/scripts/lgtm_check.py" query --grafana "http://localhost:$GRAFANA_PORT" --wait 30 \
+        --expr "sum(com_example_checkout_order_placed_total{job=\"$GO_JOB\"})")
+printf '%s' "$out" | grep -q "first value 5$" \
+  && ok "go: the counter counted the 5 successful checkouts and not the failing one" || { bad "go: expected the counter at 5"; echo "$out"; }
 stop    # SIGTERM: main returns and the bootstrap's deferred shutdown flushes the spans
 span --service enrich-go-orders --name orders.loadLines --parent orders.checkout \
   && ok "go: orders.loadLines arrived, nested under orders.checkout" || bad "go: orders.loadLines missing or not under orders.checkout"

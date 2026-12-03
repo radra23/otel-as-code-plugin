@@ -710,9 +710,9 @@ refused "ts7: ... and refuses a file that does not parse, with its syntax error"
 rm -rf "$T" "$R"
 
 # ================================================================== Go (#321)
-# tests/enrich/go-app/orders.go, built and RUN with a driver against a stub go.opentelemetry.io/otel
-# (a local module through `replace`, so no network) that records each span's start, parent and
-# end. Needs Go; in CI OTEL_AS_CODE_REQUIRE_GO=1 makes its absence a failure, elsewhere the
+# tests/enrich/go-app/orders.go, built and RUN with a driver against stubs of go.opentelemetry.io/otel
+# and its metric module (tests/enrich/go-stub, local modules through `replace`, so no network) that
+# print each span's start, parent and end and each metric call. Needs Go; in CI OTEL_AS_CODE_REQUIRE_GO=1 makes its absence a failure, elsewhere the
 # section is "not checked".
 if ! command -v go >/dev/null 2>&1; then
   if [ "${OTEL_AS_CODE_REQUIRE_GO:-}" = 1 ]; then
@@ -723,37 +723,16 @@ if ! command -v go >/dev/null 2>&1; then
 else
 G="$TMPD/go"
 export GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOWORK=off
-gofresh() {
-  rm -rf "$G"; mkdir -p "$G/otelstub"
-  cp tests/enrich/go-app/orders.go "$G/"
-  printf 'module enrichapp\n\ngo 1.26\n\nrequire go.opentelemetry.io/otel v1.0.0\n\nreplace go.opentelemetry.io/otel => ./otelstub\n' > "$G/go.mod"
-  printf 'module go.opentelemetry.io/otel\n\ngo 1.26\n' > "$G/otelstub/go.mod"
-  cat > "$G/otelstub/otel.go" <<'GO'
-// A stub of the two calls the enrichment makes: Tracer(name).Start(ctx, name) and span.End().
-package otel
-
-import (
-	"context"
-	"fmt"
-	"os"
-)
-
-type key struct{}
-
-type tracer struct{ name string }
-
-type span struct{ name string }
-
-func Tracer(name string) *tracer { return &tracer{name} }
-
-func (t *tracer) Start(ctx context.Context, name string) (context.Context, *span) {
-	parent, _ := ctx.Value(key{}).(string)
-	fmt.Fprintf(os.Stderr, "SPAN start %s parent=%s tracer=%s\n", name, parent, t.name)
-	return context.WithValue(ctx, key{}, name), &span{name}
+# The stubs in tests/enrich/go-stub stand in for both modules, through `replace`.
+gomod_full() {
+  printf 'module enrichapp\n\ngo 1.26\n\nrequire (\n\tgo.opentelemetry.io/otel v1.0.0\n\tgo.opentelemetry.io/otel/metric v1.0.0\n)\n\n'
+  printf 'replace go.opentelemetry.io/otel => ./go-stub/otel\n\nreplace go.opentelemetry.io/otel/metric => ./go-stub/metric\n'
 }
-
-func (s *span) End() { fmt.Fprintf(os.Stderr, "SPAN end %s\n", s.name) }
-GO
+gofresh() {
+  rm -rf "$G"; mkdir -p "$G"
+  cp tests/enrich/go-app/orders.go "$G/"
+  cp -R tests/enrich/go-stub "$G/go-stub"
+  gomod_full > "$G/go.mod"
   cat > "$G/driver.go" <<'GO'
 package main
 
@@ -779,7 +758,6 @@ gorun() { (cd "$G" && go run . 2>"$G/spans.txt"); }
 gofresh
 before_out=$(gorun) || before_out="BUILD FAILED"
 check "go: the fixture builds and runs before enrichment" '[ "$before_out" != "BUILD FAILED" ] && [ ! -s "$G/spans.txt" ]'
-cp "$G/go.mod" "$G/go.mod.full"
 printf 'module enrichapp\n\ngo 1.26\n' > "$G/go.mod"     # no OpenTelemetry requirement yet
 snap "$G"
 out=$(enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders --dry-run); rc=$?
@@ -787,7 +765,7 @@ check "go: --dry-run prints the diff, exits 1, writes nothing" \
   '[ "$rc" -eq 1 ] && echo "$out" | grep -q "^+.*otelTracerOrders.Start(ctx, \"orders.checkout\")" && same "$G"'
 check "go: the dry run names the missing direct dependency (go get)" \
   'echo "$out" | grep -qF "dependency: run \`go get go.opentelemetry.io/otel\` in the project root"'
-mv "$G/go.mod.full" "$G/go.mod"
+gomod_full > "$G/go.mod"
 check "go: no dependency note when go.mod already requires go.opentelemetry.io/otel" \
   '! enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders --dry-run | grep -q "^dependency:"'
 out=$(enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders); rc=$?
@@ -829,8 +807,6 @@ refused "go: a method named without its type is not found as a func" "$G" "no fu
   span --root "$G" --file orders.go --function Total --span-name a.b --tracer-name t
 refused "go: a method on another type is not found" "$G" "no func named" \
   span --root "$G" --file orders.go --function Cart.Total --span-name a.b --tracer-name t
-refused "go: business metrics are refused for Go (not supported yet)" "$G" "not supported for Go yet" \
-  metric --root "$G" --file orders.go --function Checkout --at 30 --where before --name com.example.checkout.order_placed --meter-name t --context tests/enrich/context.json
 refused "go: --client is refused for Go (not supported yet)" "$G" "not supported for Go yet" \
   span --root "$G" --file orders.go --function Checkout --span-name a.b --tracer-name t --client redis
 printf 'package main\n\nimport "context"\n\nfunc a(_ context.Context) {\n\tprintln(1)\n}\n\nfunc b(ctx context.Context) { println(2) }\n\nfunc c(context.Context, int) {\n\tprintln(3)\n}\n' > "$G/shapes.go"
@@ -887,6 +863,91 @@ check "go: a second file of the package gets its own tracer; a generic func, an 
    && enrich span --root "$G" --file generic.go --function Store.Name --span-name g.name --tracer-name t >/dev/null \
    && [ "$(grep -c "otelTracerGeneric.Start(ctx," "$G/generic.go")" = 3 ] && [ -z "$(gofmt -l "$G/generic.go")" ] \
    && (cd "$G" && go build -o /dev/null .)'
+
+# business metrics (the span blocks are already in orders.go: the meter's imports must go ahead of
+# the tracer block, its var after it)
+GCTX=tests/enrich/context.json
+gmet() { enrich metric --root "$G" --file orders.go --context "$GCTX" --meter-name enrich-go-orders "$@"; }
+gret() { grep -n 'return map\[string\]any{"cartId"' "$G/orders.go" | cut -d: -f1; }
+cp "$G/orders.go" "$TMPD/orders.spans.go"
+out=$(gmet --function Checkout --at "$(gret)" --where before --name com.example.checkout.order_placed); rc=$?
+check "go: a confirmed counter applies before the return (exit 0)" '[ "$rc" -eq 0 ] && echo "$out" | grep -q "^OK: emits counter"'
+check "go: the metric edit is insert-only" 'insert_only "$TMPD/orders.spans.go" "$G/orders.go"'
+check "go: the counter is a Float64Counter with the cache's unit, and adds 1 with the function's ctx" \
+  'grep -qxF "var otelOrderPlaced, _ = otelMeterOrders.Float64Counter(\"com.example.checkout.order_placed\", otelMetric.WithUnit(\"{order}\"))" "$G/orders.go" \
+   && grep -qxF "	otelOrderPlaced.Add(ctx, 1)" "$G/orders.go"'
+check "go: the meter is its own two blocks: imports ahead of the tracer block, the var after it" \
+  'python3 - "$G/orders.go" <<PY
+import sys
+t = open(sys.argv[1]).read()
+order = [t.index(x) for x in ("import otelMetrics", "import otelTrace", "var otelTracerOrders", "var otelMeterOrders otelMetric.Meter")]
+sys.exit(0 if order == sorted(order) and t.count("enrich begin otel-meter") == 2 else 1)
+PY'
+out=$(gmet --function Checkout --at "$(gret)" --where before --name com.example.checkout.payment_duration --value 'float64(len(lines)) / 1000')
+check "go: a histogram in seconds gets the seconds bucket boundaries, and records float64(<value>)" \
+  'grep -qF "Float64Histogram(\"com.example.checkout.payment_duration\", otelMetric.WithUnit(\"s\"), otelMetric.WithExplicitBucketBoundaries(0.005, " "$G/orders.go" \
+   && grep -qxF "	otelPaymentDuration.Record(ctx, float64(float64(len(lines))/1000))" "$G/orders.go"'
+n=$(grep -n "w.Header().Set" "$G/orders.go" | cut -d: -f1)
+out=$(gmet --function HandleCheckout --at "$n" --where before --name com.example.checkout.cart_lines --value 2); rc=$?
+check "go: a gauge in a handler records with r.Context()" \
+  '[ "$rc" -eq 0 ] && grep -qF "Float64Gauge(\"com.example.checkout.cart_lines\")" "$G/orders.go" && grep -qxF "	otelCartLines.Record(r.Context(), float64(2))" "$G/orders.go"'
+check "go: one meter (two blocks), three instruments, gofmt-clean" \
+  '[ "$(grep -c "enrich begin otel-meter" "$G/orders.go")" = 2 ] && [ "$(grep -c "= otelMeterOrders.Float64" "$G/orders.go")" = 3 ] && [ -z "$(gofmt -l "$G/orders.go")" ]'
+metric_out=$(gorun) || metric_out="BUILD FAILED"
+check "go: with spans and metrics, the code builds and returns exactly what it did before" '[ "$metric_out" = "$before_out" ]'
+calls=$(grep "^METRIC" "$G/spans.txt" | tr '\n' '|')
+check "go: the instruments are made with the cache's units, the histogram with 14 boundaries" \
+  'echo "$calls" | grep -qF "METRIC new counter com.example.checkout.order_placed meter=enrich-go-orders unit={order}|" \
+   && echo "$calls" | grep -qF "METRIC new histogram com.example.checkout.payment_duration meter=enrich-go-orders unit=s,bounds=14|" \
+   && echo "$calls" | grep -qF "METRIC new gauge com.example.checkout.cart_lines meter=enrich-go-orders |"'
+check "go: the counter adds 1 per successful checkout only, inside the checkout span" \
+  '[ "$(echo "$calls" | tr "|" "\n" | grep -c "^METRIC add com.example.checkout.order_placed 1 span=orders.checkout$")" = 2 ] \
+   && [ "$(echo "$calls" | tr "|" "\n" | grep -c "^METRIC add ")" = 2 ]'
+check "go: the histogram records the value; the gauge records in the handler's span" \
+  'echo "$calls" | grep -qF "METRIC record com.example.checkout.payment_duration 0.002 span=orders.checkout|" \
+   && echo "$calls" | grep -qF "METRIC record com.example.checkout.cart_lines 2 span=orders.handle|"'
+# a fresh file: the metric first, then a span (the tracer goes between the meter's two blocks)
+cp "$TMPD/orders.spans.go" "$TMPD/keep.go"
+cp tests/enrich/go-app/orders.go "$G/orders.go"
+gmet --function Checkout --at "$(gret)" --where before --name com.example.checkout.order_placed >/dev/null
+enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders >/dev/null
+check "go: metric first, then a span: the tracer goes between the meter's blocks, and it builds" \
+  'python3 - "$G/orders.go" <<PY && [ -z "$(gofmt -l "$G/orders.go")" ] && (cd "$G" && go build -o /dev/null .)
+import sys
+t = open(sys.argv[1]).read()
+order = [t.index(x) for x in ("import otelMetrics", "import otelTrace", "var otelTracerOrders", "var otelMeterOrders")]
+sys.exit(0 if order == sorted(order) else 1)
+PY'
+enrich remove --root "$G" --id metric-com-example-checkout-order-placed >/dev/null
+check "go: removing the file's last metric removes both meter blocks and keeps the span" \
+  '! grep -q "otel-meter\|otelMetric" "$G/orders.go" && grep -q "enrich begin otel-tracer" "$G/orders.go" && (cd "$G" && go build -o /dev/null .)'
+cp tests/enrich/go-app/orders.go "$G/orders.go"
+printf 'module enrichapp\n\ngo 1.26\n\nrequire go.opentelemetry.io/otel v1.0.0\n' > "$G/go.mod"
+out=$(gmet --function Checkout --at "$(gret)" --where before --name com.example.checkout.order_placed --dry-run)
+check "go: the dependency note names the metric module go.mod lacks" \
+  'echo "$out" | grep -qF "dependency: run \`go get go.opentelemetry.io/otel/metric\` in the project root (the code now imports it directly)."'
+gomod_full > "$G/go.mod"
+# refusals at the call site: nothing written
+r=$(gret)
+refused "go: a line after a return is refused" "$G" "would never run" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at "$r" --where after --name com.example.checkout.order_placed
+refused "go: a line outside the function's body is refused" "$G" "not inside the body" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at 3 --where before --name com.example.checkout.order_placed
+n=$(grep -n "return nil, err" "$G/orders.go" | head -1 | cut -d: -f1)      # the if block's closing brace is next
+refused "go: a closing brace is refused for --where before" "$G" "closes a block" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at "$((n+1))" --where before --name com.example.checkout.order_placed
+n=$(grep -n "if err != nil {" "$G/orders.go" | head -1 | cut -d: -f1)
+refused "go: a line that opens a block is refused for --where after" "$G" "opens a block" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at "$n" --where after --name com.example.checkout.order_placed
+refused "go: a function with no context to record with is refused" "$G" "no context.Context or \*http.Request to record with" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function describe --at "$(grep -n 'return "cart "' "$G/orders.go" | cut -d: -f1)" --where before --name com.example.checkout.order_placed
+refused "go: a histogram without --value is refused" "$G" "needs --value" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at "$r" --where before --name com.example.checkout.payment_duration
+refused "go: a --value that is not one Go expression is refused" "$G" "not one Go expression" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at "$r" --where before --name com.example.checkout.payment_duration --value 'len(lines)); x := (1'
+refused "go: an unconfirmed metric is refused" "$G" "not confirmed" \
+  metric --root "$G" --file orders.go --context "$GCTX" --meter-name m --function Checkout --at "$r" --where before --name com.example.checkout.refunds
+cp "$TMPD/keep.go" "$G/orders.go"
 
 # removal
 check "go: removing one file's spans leaves the other file's tracer, and the package still builds" \
