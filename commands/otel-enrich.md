@@ -31,12 +31,14 @@ The added code calls the plain OpenTelemetry API (no helper file), which does no
 is loaded, so the code keeps working if the bootstrap is ever removed.
 
 All three work in **Node.js (`.js`, `.cjs`, `.mjs`, and TypeScript `.ts`, `.mts`, `.cts`)** and
-**Python**. JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
+**Python**. **Go** (`.go`) has spans only: `--business` and `--clients` refuse a Go file, and a
+`_test.go` file is refused (#321). JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
 business `dimension` attributes and a business span kind. Say so if asked, and do not improvise
 them.
 
 ## Flags
-- `<file>:<function>`: the file, and the function as `name` or `Class.method`. Required. If the
+- `<file>:<function>`: the file, and the function as `name` or `Class.method` (Go: `Func` or
+  `Type.Method`, the receiver's type without `*`). Required. If the
   user described the function in words instead, find it, then confirm the file and name with them
   before going on.
 - `--business`: emit the confirmed business metrics instead (see "Business metrics" below).
@@ -91,6 +93,9 @@ of every request that runs it. The lines between the "otel-as-code: enrich" mark
 change. If <function> throws, the error is recorded on the span and still thrown to the caller.
 ```
 
+For Go, say instead of the last sentence: "Go has no exceptions: the span times <function>, but an
+error it returns is not recorded on the span." (The script prints that as a `note:`.)
+
 On `REFUSED:` (exit 2) nothing can be written. Report the reason as given and what the user can
 do; the common ones:
 - *arrow function with an expression body*, *code on the same line as its brace*: the function has
@@ -105,6 +110,12 @@ do; the common ones:
   the dependencies have to be installed (`npm install`) first.
 - *does not parse before the edit*: the file has a syntax error or uses syntax this machine's
   `node`/`python3` can't read. Not something to work around.
+- Go, *takes no context.Context or \*http.Request*: a span there would start a new trace instead of
+  joining the caller's. Offer the function that has the `ctx` (or the handler), or say the user can
+  pass a `ctx` in first. Never start one from `context.Background()`.
+- Go, *context parameter is named `_`* or *has no name*: it needs a name for the span to start
+  from; renaming the parameter is the user's edit.
+- Go, *gofmt is not on PATH*: the edited file is checked with `gofmt -e`, which comes with Go.
 
 If `--dry-run` was passed, stop here, with a non-zero exit when there was a diff.
 
@@ -117,7 +128,8 @@ On yes, run the same command without `--dry-run`. It prints the same diff and `O
 If the preview printed a `dependency:` line, the code now imports the OpenTelemetry API package
 directly, so it must be a declared dependency. Show the exact command for the project's package
 manager (read the lockfile: `npm install @opentelemetry/api`, `pnpm add`, `yarn add`; for Python,
-the line to add to the file the note named) and ask before running it. If the user declines, say
+the line to add to the file the note named; for Go, `go get go.opentelemetry.io/otel` in the
+module the note named) and ask before running it. If the user declines, say
 that the import works today only because another package happens to bring it in.
 
 ## Step 5: Say how to see it, then offer the check
@@ -413,6 +425,26 @@ async function checkout(cartId, userId) {
 Each enriched file also gets one `otel-tracer` block near its top (the import and the tracer),
 shared by every span in that file and removed with the last one.
 
+Go: one block at the top of the body. The span starts from the function's own `context.Context`
+parameter, and the new context replaces it, so what the function calls nests under the span (a
+body that never uses `ctx` again gets `_` instead). A handler with an `*http.Request` starts from
+`r.Context()` and passes the span on with `r = r.WithContext(otelCtx)`:
+
+```go
+func Checkout(ctx context.Context, store *Store, cartID string) (map[string]any, error) {
+	// otel-as-code: enrich begin orders-checkout
+	ctx, otelSpan := otelTracerOrders.Start(ctx, "orders.checkout")
+	defer otelSpan.End()
+	// otel-as-code: enrich end orders-checkout
+	...the function's own lines...
+}
+```
+
+The Go `otel-tracer` block is its own `import otelTrace "go.opentelemetry.io/otel"` declaration
+(the file's import block is not touched) and a tracer variable named after the file
+(`orders.go` → `otelTracerOrders`): a package-level name is shared by every file of the package,
+so one name for all would be declared twice. The result is `gofmt`-clean.
+
 TypeScript gets the same blocks, always with `import`, and two differences, both so the project
 still type-checks under `strict`: the callback carries the function's own return type
 (`async (otelSpan): Promise<Order> => {`), because without it the body's `return` loses its
@@ -440,5 +472,7 @@ _otel_order_placed = _otel_meter.create_counter("com.myorg.checkout.order_placed
 Two limits to state when they apply:
 - A Node.js function that is not `async` but returns a promise: the span ends when the function
   returns, not when the promise settles (the script prints a `note:`).
+- In Go, an error the function returns is not recorded on the span, and a panic ends the span
+  without an error status (the script prints a `note:`).
 - In Python, an exception that is part of normal flow (a framework's "400 Bad Request" exception,
   say) is still recorded as an error on the span.

@@ -399,6 +399,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The Go app builds against the golden go.mod (OpenTelemetry Go v1.47, which needs Go 1.26).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
       - name: Enriched spans end to end
         run: bash tests/e2e/enrich.sh
 
@@ -442,9 +447,16 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The Go cases build and run the enriched code against a stub module (#321).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
       # Here, not in lint-hooks: the TypeScript cases install typescript 5 and 7 and
       # @opentelemetry/api from npm, and need a pinned Node (lint-hooks has no setup-node).
-      - name: enrich.py edits to hand-written code (JavaScript, TypeScript, Python), applied, run and removed (/otel-enrich, #276)
+      - name: enrich.py edits to hand-written code (JavaScript, TypeScript, Python, Go), applied, run and removed (/otel-enrich, #276, #321)
+        env:
+          OTEL_AS_CODE_REQUIRE_GO: '1'
         run: bash tests/enrich.test.sh
 
       - name: The coverage table matches the published packages

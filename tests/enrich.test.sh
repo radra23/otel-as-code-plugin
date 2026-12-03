@@ -709,6 +709,201 @@ printf 'export function f(a: number): number {\n  return (;\n}\n' > "$T/src/brok
 refused "ts7: ... and refuses a file that does not parse, with its syntax error" "$T" "line 2: Expression expected. (TS1109)" span --root "$T" --file src/broken.ts --function f --span-name a.b --tracer-name t
 rm -rf "$T" "$R"
 
+# ================================================================== Go (#321)
+# tests/enrich/go-app/orders.go, built and RUN with a driver against a stub go.opentelemetry.io/otel
+# (a local module through `replace`, so no network) that records each span's start, parent and
+# end. Needs Go; in CI OTEL_AS_CODE_REQUIRE_GO=1 makes its absence a failure, elsewhere the
+# section is "not checked".
+if ! command -v go >/dev/null 2>&1; then
+  if [ "${OTEL_AS_CODE_REQUIRE_GO:-}" = 1 ]; then
+    check "go: Go is installed (OTEL_AS_CODE_REQUIRE_GO=1)" 'false'
+  else
+    echo "NOT CHECKED: go: Go is not installed, so the Go cases did not run"
+  fi
+else
+G="$TMPD/go"
+export GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local GOWORK=off
+gofresh() {
+  rm -rf "$G"; mkdir -p "$G/otelstub"
+  cp tests/enrich/go-app/orders.go "$G/"
+  printf 'module enrichapp\n\ngo 1.26\n\nrequire go.opentelemetry.io/otel v1.0.0\n\nreplace go.opentelemetry.io/otel => ./otelstub\n' > "$G/go.mod"
+  printf 'module go.opentelemetry.io/otel\n\ngo 1.26\n' > "$G/otelstub/go.mod"
+  cat > "$G/otelstub/otel.go" <<'GO'
+// A stub of the two calls the enrichment makes: Tracer(name).Start(ctx, name) and span.End().
+package otel
+
+import (
+	"context"
+	"fmt"
+	"os"
+)
+
+type key struct{}
+
+type tracer struct{ name string }
+
+type span struct{ name string }
+
+func Tracer(name string) *tracer { return &tracer{name} }
+
+func (t *tracer) Start(ctx context.Context, name string) (context.Context, *span) {
+	parent, _ := ctx.Value(key{}).(string)
+	fmt.Fprintf(os.Stderr, "SPAN start %s parent=%s tracer=%s\n", name, parent, t.name)
+	return context.WithValue(ctx, key{}, name), &span{name}
+}
+
+func (s *span) End() { fmt.Fprintf(os.Stderr, "SPAN end %s\n", s.name) }
+GO
+  cat > "$G/driver.go" <<'GO'
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+)
+
+func main() {
+	out, err := Checkout(context.Background(), defaultStore, "c1")
+	fmt.Println(out["status"], out["totalCents"], err)
+	_, err = Checkout(context.Background(), defaultStore, "")
+	fmt.Println(err)
+	rec := httptest.NewRecorder()
+	HandleCheckout(rec, httptest.NewRequest("GET", "/checkout?cart=c9", nil))
+	fmt.Print(rec.Code, " ", rec.Body.String())
+	fmt.Println(describe("c1"))
+}
+GO
+}
+gorun() { (cd "$G" && go run . 2>"$G/spans.txt"); }
+gofresh
+before_out=$(gorun) || before_out="BUILD FAILED"
+check "go: the fixture builds and runs before enrichment" '[ "$before_out" != "BUILD FAILED" ] && [ ! -s "$G/spans.txt" ]'
+cp "$G/go.mod" "$G/go.mod.full"
+printf 'module enrichapp\n\ngo 1.26\n' > "$G/go.mod"     # no OpenTelemetry requirement yet
+snap "$G"
+out=$(enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders --dry-run); rc=$?
+check "go: --dry-run prints the diff, exits 1, writes nothing" \
+  '[ "$rc" -eq 1 ] && echo "$out" | grep -q "^+.*otelTracerOrders.Start(ctx, \"orders.checkout\")" && same "$G"'
+check "go: the dry run names the missing direct dependency (go get)" \
+  'echo "$out" | grep -qF "dependency: run \`go get go.opentelemetry.io/otel\` in the project root"'
+mv "$G/go.mod.full" "$G/go.mod"
+check "go: no dependency note when go.mod already requires go.opentelemetry.io/otel" \
+  '! enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders --dry-run | grep -q "^dependency:"'
+out=$(enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders); rc=$?
+check "go: span applies (exit 0), with the note that a returned error is not recorded" \
+  '[ "$rc" -eq 0 ] && echo "$out" | grep -q "^OK: added span" && echo "$out" | grep -q "^note: Go has no exceptions"'
+check "go: the edit is insert-only" 'insert_only tests/enrich/go-app/orders.go "$G/orders.go"'
+check "go: the span starts from the function's own ctx, which then carries it" \
+  'grep -qF "	ctx, otelSpan := otelTracerOrders.Start(ctx, \"orders.checkout\")" "$G/orders.go" && grep -qF "	defer otelSpan.End()" "$G/orders.go"'
+check "go: the tracer has its own import declaration; the file's import block is untouched" \
+  'grep -qxF "import otelTrace \"go.opentelemetry.io/otel\"" "$G/orders.go" && grep -qxF "var otelTracerOrders = otelTrace.Tracer(\"enrich-go-orders\")" "$G/orders.go"'
+enrich span --root "$G" --file orders.go --function loadLines --span-name orders.loadLines --tracer-name enrich-go-orders >/dev/null
+enrich span --root "$G" --file orders.go --function Store.Total --span-name orders.total --tracer-name enrich-go-orders >/dev/null
+enrich span --root "$G" --file orders.go --function HandleCheckout --span-name orders.handle --tracer-name enrich-go-orders >/dev/null
+check "go: four spans, one tracer block" \
+  '[ "$(grep -c "enrich begin otel-tracer" "$G/orders.go")" = 1 ] && [ "$(grep -c "otelTracerOrders.Start(" "$G/orders.go")" = 4 ]'
+check "go: a body that never uses ctx again gets _, not an assignment nothing reads" \
+  'grep -qF "	_, otelSpan := otelTracerOrders.Start(ctx, \"orders.loadLines\")" "$G/orders.go" && grep -qF "	_, otelSpan := otelTracerOrders.Start(ctx, \"orders.total\")" "$G/orders.go"'
+check "go: a handler's span starts from r.Context(), and r carries it on" \
+  'grep -qF "	otelCtx, otelSpan := otelTracerOrders.Start(r.Context(), \"orders.handle\")" "$G/orders.go" && grep -qF "	r = r.WithContext(otelCtx)" "$G/orders.go"'
+check "go: the enriched file is gofmt-clean" '[ -z "$(gofmt -l "$G/orders.go")" ]'
+after_out=$(gorun) || after_out="BUILD FAILED"
+check "go: the enriched code builds and returns exactly what it did before" '[ "$after_out" = "$before_out" ]'
+spans=$(grep "^SPAN" "$G/spans.txt" | tr '\n' '|')
+check "go: Checkout's span is a root here, and loadLines and Store.Total nest under it" \
+  'echo "$spans" | grep -qF "SPAN start orders.checkout parent= tracer=enrich-go-orders|SPAN start orders.loadLines parent=orders.checkout tracer=enrich-go-orders|SPAN end orders.loadLines|SPAN start orders.total parent=orders.checkout tracer=enrich-go-orders|SPAN end orders.total|SPAN end orders.checkout|"'
+check "go: a returned error still reaches the caller, and the span still ends" \
+  'echo "$after_out" | grep -qx "cart is empty" && echo "$spans" | grep -qF "SPAN start orders.loadLines parent=orders.checkout tracer=enrich-go-orders|SPAN end orders.loadLines|SPAN end orders.checkout|"'
+check "go: the handler's span is the parent of what it calls (r.WithContext)" \
+  'echo "$spans" | grep -qF "SPAN start orders.handle parent= tracer=enrich-go-orders|SPAN start orders.checkout parent=orders.handle"'
+out=$(enrich list --root "$G")
+check "go: list shows the Go blocks" 'echo "$out" | grep -q "^orders.go:[0-9]*  orders-handle$"'
+
+# refusals: nothing written
+refused "go: a function with no context.Context or *http.Request is refused (a new trace)" "$G" "would start a new trace" \
+  span --root "$G" --file orders.go --function describe --span-name a.b --tracer-name t
+refused "go: an id already in the file is refused" "$G" "already has an enrichment with id" \
+  span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name t
+refused "go: a method named without its type is not found as a func" "$G" "no func named" \
+  span --root "$G" --file orders.go --function Total --span-name a.b --tracer-name t
+refused "go: a method on another type is not found" "$G" "no func named" \
+  span --root "$G" --file orders.go --function Cart.Total --span-name a.b --tracer-name t
+refused "go: business metrics are refused for Go (not supported yet)" "$G" "not supported for Go yet" \
+  metric --root "$G" --file orders.go --function Checkout --at 30 --where before --name com.example.checkout.order_placed --meter-name t --context tests/enrich/context.json
+refused "go: --client is refused for Go (not supported yet)" "$G" "not supported for Go yet" \
+  span --root "$G" --file orders.go --function Checkout --span-name a.b --tracer-name t --client redis
+printf 'package main\n\nimport "context"\n\nfunc a(_ context.Context) {\n\tprintln(1)\n}\n\nfunc b(ctx context.Context) { println(2) }\n\nfunc c(context.Context, int) {\n\tprintln(3)\n}\n' > "$G/shapes.go"
+refused "go: a context parameter named _ is refused" "$G" "named \`_\`" \
+  span --root "$G" --file shapes.go --function a --span-name a.b --tracer-name t
+refused "go: code on the opening brace's line is refused (insert-only)" "$G" "same line as its opening brace" \
+  span --root "$G" --file shapes.go --function b --span-name a.b --tracer-name t
+refused "go: an unnamed context parameter is refused" "$G" "has no name" \
+  span --root "$G" --file shapes.go --function c --span-name a.b --tracer-name t
+rm "$G/shapes.go"
+printf 'package main\n\nfunc TestX() {}\n' > "$G/orders_test.go"
+refused "go: a _test.go file is refused" "$G" "Go test file" \
+  span --root "$G" --file orders_test.go --function TestX --span-name a.b --tracer-name t
+rm "$G/orders_test.go"
+printf 'package main\n\nimport "context"\n\nvar otelSpan = 1\n\nfunc f(ctx context.Context) {\n\tprintln(ctx)\n}\n' > "$G/clash.go"
+refused "go: a file that already uses a name the enrichment adds is refused" "$G" "already uses the name" \
+  span --root "$G" --file clash.go --function f --span-name a.b --tracer-name t
+printf 'package main\n\nvar otelTracerClash = 1\n' > "$G/other.go"
+printf 'package main\n\nimport "context"\n\nfunc f(ctx context.Context) {\n\tprintln(ctx)\n}\n' > "$G/clash.go"
+refused "go: a tracer name another file of the package already uses is refused" "$G" "in the same package, already uses" \
+  span --root "$G" --file clash.go --function f --span-name a.b --tracer-name t
+rm "$G/clash.go" "$G/other.go"
+
+# shapes the scanner must get right: type parameters, an interface{} result, braces in strings
+cat > "$G/generic.go" <<'GO'
+package main
+
+import (
+	"context"
+	"strings"
+)
+
+func Map[T any](ctx context.Context, xs []T, f func(T) T) []T {
+	s := "{ not a brace }"
+	_ = strings.TrimSpace(s)
+	for i := range xs {
+		xs[i] = f(xs[i])
+	}
+	return xs
+}
+
+func Lookup(ctx context.Context, key string) (v interface{}, ok bool) {
+	r := `}{`
+	return r + key, true
+}
+
+func (s *Store) Name(ctx context.Context) string {
+	return "store"
+}
+GO
+check "go: a second file of the package gets its own tracer; a generic func, an interface{} result and a second Store method all wrap and the package builds" \
+  'enrich span --root "$G" --file generic.go --function Map --span-name g.map --tracer-name t >/dev/null \
+   && enrich span --root "$G" --file generic.go --function Lookup --span-name g.lookup --tracer-name t >/dev/null \
+   && enrich span --root "$G" --file generic.go --function Store.Name --span-name g.name --tracer-name t >/dev/null \
+   && [ "$(grep -c "otelTracerGeneric.Start(ctx," "$G/generic.go")" = 3 ] && [ -z "$(gofmt -l "$G/generic.go")" ] \
+   && (cd "$G" && go build -o /dev/null .)'
+
+# removal
+check "go: removing one file's spans leaves the other file's tracer, and the package still builds" \
+  'enrich remove --root "$G" --file generic.go >/dev/null && ! grep -q otel "$G/generic.go" \
+   && grep -q "enrich begin otel-tracer" "$G/orders.go" && (cd "$G" && go build -o /dev/null .)'
+printf '\nfunc useSpan() { _ = otelSpan }\n' >> "$G/orders.go"
+refused "go: remove refuses while a line of yours still uses a name the enrichment defines" "$G" "still uses \`otelSpan\`" \
+  remove --root "$G" --file orders.go
+python3 - "$G/orders.go" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace("\nfunc useSpan() { _ = otelSpan }\n", ""))
+PY
+enrich remove --root "$G" >/dev/null
+check "go: remove restores orders.go byte for byte" 'cmp -s tests/enrich/go-app/orders.go "$G/orders.go"'
+unset GOFLAGS GOPROXY GOTOOLCHAIN GOWORK
+fi
+
 echo
 echo "enrich: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
