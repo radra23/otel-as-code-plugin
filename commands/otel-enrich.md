@@ -31,7 +31,7 @@ The added code calls the plain OpenTelemetry API (no helper file), which does no
 is loaded, so the code keeps working if the bootstrap is ever removed.
 
 All three work in **Node.js (`.js`, `.cjs`, `.mjs`, and TypeScript `.ts`, `.mts`, `.cts`)** and
-**Python**. **Go** (`.go`) has spans only: `--business` and `--clients` refuse a Go file, and a
+**Python**. **Go** (`.go`) has spans and business metrics; `--clients` refuses a Go file, and a
 `_test.go` file is refused (#321). JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
 business `dimension` attributes and a business span kind. Say so if asked, and do not improvise
 them.
@@ -189,6 +189,11 @@ For a histogram or gauge you need a `--value` expression that is in scope on tha
 number in the metric's unit (`unit: "s"` wants seconds, so `(Date.now() - startedAt) / 1000`, not
 milliseconds). If no variable holds the value, do not add one: say what is missing and skip the
 metric. This command never changes a line the user wrote.
+
+Go records with the function's own context (its `context.Context` parameter, or `r.Context()` in a
+handler); a function with neither is refused, so pick the function that has one. Every Go
+instrument is a `Float64` one and the value is passed as `float64(<value>)`, so any numeric
+expression works (`time.Since(start).Seconds()` for a duration in seconds).
 
 If you cannot tell where the event happens, ask the user. A metric in the wrong place is worse
 than an empty panel: it shows a number that means something else.
@@ -468,6 +473,26 @@ _otel_order_placed = _otel_meter.create_counter("com.myorg.checkout.order_placed
     # otel-as-code: enrich end metric-com-myorg-checkout-order-placed
     return order
 ```
+
+Go: the meter is two `otel-meter` blocks, because Go wants every `import` before any other
+declaration: the imports go ahead of the tracer block, the meter variable (named after the file,
+`otelMeterOrders`) after it. Each instrument is one package-level line, and the call site one line,
+both as gofmt writes them:
+
+```go
+// otel-as-code: enrich begin metric-com-myorg-checkout-order-placed
+var otelOrderPlaced, _ = otelMeterOrders.Float64Counter("com.myorg.checkout.order_placed", otelMetric.WithUnit("{order}"))
+
+// otel-as-code: enrich end metric-com-myorg-checkout-order-placed
+...
+	// otel-as-code: enrich begin metric-com-myorg-checkout-order-placed
+	otelOrderPlaced.Add(ctx, 1)
+	// otel-as-code: enrich end metric-com-myorg-checkout-order-placed
+	return order, nil
+```
+
+`go.opentelemetry.io/otel/metric` is a module of its own: the `dependency:` line names whichever
+of the two modules `go.mod` does not require.
 
 Two limits to state when they apply:
 - A Node.js function that is not `async` but returns a promise: the span ends when the function

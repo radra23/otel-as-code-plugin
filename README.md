@@ -52,7 +52,7 @@ traces print in your terminal instead. The same steps one at a time are in
 - **Tracing set up for each service**, in Node.js, Python, Java, .NET, Go, Ruby, Rust or PHP.
   Requests, errors and timings are recorded without you writing any of it.
 - **Your own functions and business numbers tracked**, such as "orders placed" or "time to pay"
-  (`/otel-enrich`; Node.js and Python today, and spans in Go).
+  (`/otel-enrich`; Node.js and Python today, and Go spans and metrics).
 - **A test that fails when the tracing goes missing**, so a refactor can't silently break it
   (`/otel-test`; Node.js and Python today).
 - **Dashboards and alerts as code**, for Grafana, Datadog, New Relic or Dash0.
@@ -96,7 +96,7 @@ Every command, and what it does for you. Arguments and flags are in
 | | `/otel-instrument` | Sets up tracing for one service. It adds a setup file; your own source files are left alone |
 | | `/otel-local` | Starts a free dashboard on your machine (Docker) and shows where your traces, logs and metrics are. `--down` stops it |
 | **Go further** | `/otel-business-attrs` | Confirms with you what each service is called, who owns it, and which business numbers are worth tracking |
-| | `/otel-enrich` | Tracks one of your own functions, the business numbers you confirmed, or database and queue calls that were missed (Node.js, Python; spans in Go). It shows you the change first |
+| | `/otel-enrich` | Tracks one of your own functions, the business numbers you confirmed, or database and queue calls that were missed (Node.js, Python; Go spans and metrics). It shows you the change first |
 | | `/otel-test` | Writes a test that fails when the tracing goes missing (Node.js, Python) |
 | | `/otel-evaluate` | Already have OpenTelemetry? Reviews it and lists what is missing or out of date. Changes nothing |
 | | `/otel-collector` | Writes the config for the OpenTelemetry Collector, the program that receives your traces and passes them on to a vendor |
