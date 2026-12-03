@@ -53,6 +53,14 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   (`JavacTask.parse()`, run by `java` on a helper embedded in the script, no classpath), and
   `tests/enrich.test.sh` can only read the annotation back by reflection, while
   `tests/e2e/enrich.sh` runs the real agent for the spans and the exception's error status.
+  A Java metric IS API calls: a `private static final` instrument field (full type names, from
+  `GlobalOpenTelemetry`) above the top-level class's closing brace, and the call at a line the
+  parser reports as a statement of its own in a block of the method. The agent bridges the app's
+  `opentelemetry-api` only up to the version it is built on, so `JAVA_AGENT_VERSION` and
+  `JAVA_API_VERSION` in `enrich.py` (what the dependency note names) move with
+  `OTEL_JAVA_AGENT_VERSION`; the e2e fails when they disagree with it or the agent's POM. The
+  offline test runs against a stub of the metrics API (`tests/enrich/java-stub`); only the e2e's
+  `javac -Werror` against the real jar proves the stub's signatures.
   The Grafana golden's business panels are proven by running their OWN queries, read out
   of the `.snap`, against the local stack in that e2e: change a business-panel query shape in
   `terraform-patterns` and the golden together, and let that job say whether Prometheus agrees.

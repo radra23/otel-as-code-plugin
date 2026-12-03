@@ -1379,6 +1379,10 @@ This is an agent pin, not a semconv version — keep it here, not in `semconv-di
 OTEL_JAVA_AGENT_VERSION = 2.34.0
 ```
 
+A bump also moves `JAVA_AGENT_VERSION` and `JAVA_API_VERSION` in `scripts/enrich.py` (the
+`opentelemetry-api` version the new release's annotations POM names): `/otel-enrich`'s Java
+dependency note names them, and `tests/e2e/enrich.sh` fails until they agree.
+
 ### Maturity / experimental
 
 Java traces, metrics, and logs are all Stable (logs via the agent's log-appender bridge), so no

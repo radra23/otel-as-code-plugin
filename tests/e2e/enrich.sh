@@ -15,7 +15,8 @@
 #     otelhttp (#321).
 #   - Java: tests/enrich/java-app under the pinned OpenTelemetry Java agent; @WithSpan on a method,
 #     a static method and a nested class's method, nested under the agent's server span, and the
-#     thrown exception recorded on the span (#321).
+#     thrown exception recorded on the span; and the counter, the histogram and a gauge, compiled
+#     against the real opentelemetry-api the agent is built on and bridged by the agent (#321).
 # Asserts, reading back the way /otel-enrich does (scripts/lgtm_check.py span, Tempo through
 # Grafana's datasource proxy): each span arrives, nested where the code nests it; a thrown error
 # is recorded on the span and still reaches the caller; and `enrich.py remove` restores every file
@@ -280,8 +281,9 @@ diff -r "$WORK/go-before" "$WORK/go" >/dev/null \
 # ---------------------------------------------------------------- Java
 # tests/enrich/java-app compiled against the real annotations artifact at the agent's version (and
 # the opentelemetry-api version that artifact's POM names), run under the pinned Java agent, which
-# makes the @WithSpan spans. Nothing of the agent's version is written here: it is read from the
-# generator, as tests/e2e/log-trace-ids.sh does.
+# makes the @WithSpan spans and exports the metrics. Nothing of the agent's version is written here:
+# it is read from the generator, as tests/e2e/log-trace-ids.sh does, and enrich.py's own pins (the
+# versions its dependency note names) must agree with it and with the agent's POM.
 mkdir -p "$WORK/java"
 cp -R "$SRC/tests/enrich/java-app/." "$WORK/java/"
 cd "$WORK/java"
@@ -299,16 +301,32 @@ pom = sys.stdin.read()
 m = re.search(r"<artifactId>opentelemetry-api</artifactId>\s*<version>([^<]+)</version>", pom)
 print(m.group(1) if m else "")')
 [ -n "$API_VERSION" ] || bad "java: the annotations POM names no opentelemetry-api version"
+pins="$(sed -n 's/^JAVA_AGENT_VERSION = "\(.*\)"$/\1/p' "$SRC/scripts/enrich.py") $(sed -n 's/^JAVA_API_VERSION = "\(.*\)"$/\1/p' "$SRC/scripts/enrich.py")"
+[ "$pins" = "$JAVA_AGENT_VERSION $API_VERSION" ] \
+  && ok "java: enrich.py's dependency note names agent $JAVA_AGENT_VERSION and opentelemetry-api $API_VERSION, the generator's agent and its API" \
+  || bad "java: enrich.py pins agent/API '$pins', but the generator's agent is $JAVA_AGENT_VERSION and its POM names API $API_VERSION"
 curl -fsSLo "$WORK/jlib/api.jar" "$MVN/io/opentelemetry/opentelemetry-api/$API_VERSION/opentelemetry-api-$API_VERSION.jar"
-JCP="$WORK/jlib/annotations.jar:$WORK/jlib/api.jar"
+# The API's one dependency, which Maven and Gradle bring in with it: GlobalOpenTelemetry needs it.
+curl -fsSLo "$WORK/jlib/context.jar" "$MVN/io/opentelemetry/opentelemetry-context/$API_VERSION/opentelemetry-context-$API_VERSION.jar"
+JCP="$WORK/jlib/annotations.jar:$WORK/jlib/api.jar:$WORK/jlib/context.jar"
 JO=shop/Orders.java
 enrich span --root . --file $JO --function checkout --span-name orders.checkout --tracer-name enrich-java-orders >/dev/null
 enrich span --root . --file $JO --function loadLines --span-name orders.loadLines --tracer-name enrich-java-orders >/dev/null
 enrich span --root . --file $JO --function Pricing.total --span-name orders.total --tracer-name enrich-java-orders >/dev/null
-javac -Werror -d "$WORK/jout" -cp "$JCP" shop/*.java \
-  && ok "java: the enriched app compiles against opentelemetry-instrumentation-annotations $JAVA_AGENT_VERSION, warning-free" \
+JRET='return Map.of("cartId"'
+metric --root . --file $JO --function checkout --at "$(ln_of $JO "$JRET")" --where before \
+  --name com.example.checkout.order_placed --meter-name enrich-java-orders >/dev/null
+metric --root . --file $JO --function checkout --at "$(ln_of $JO "$JRET")" --where before \
+  --name com.example.checkout.payment_duration --value "lines.size() / 1000.0" --meter-name enrich-java-orders >/dev/null
+metric --root . --file $JO --function Pricing.total --at "$(ln_of $JO "return sum;")" --where before \
+  --name com.example.checkout.cart_lines --value "lines.size()" --meter-name enrich-java-orders >/dev/null
+javac -Werror -Xlint:all -d "$WORK/jout" -cp "$JCP" shop/*.java \
+  && ok "java: the enriched app compiles against opentelemetry-instrumentation-annotations $JAVA_AGENT_VERSION and opentelemetry-api $API_VERSION, warning-free" \
   || bad "java: javac failed (or warned) on the enriched app"
-(set -a; . "$WORK/stack/otel-local.env"; set +a; export OTEL_SERVICE_NAME=enrich-java-orders PORT=8902
+# The golden agent config first (its resource attributes put the job under storefront/, as the
+# dashboards expect), then the local stack's endpoint and export interval.
+(set -a; . "$WORK/stack/otel-local.env"; . "$SRC/tests/snapshots/instrument/java/otel-java.env"; . "$WORK/stack/otel-local.env"
+ set +a; export OTEL_SERVICE_NAME=enrich-java-orders PORT=8902
  exec java -javaagent:"$WORK/jlib/agent.jar" -cp "$WORK/jout:$JCP" shop.App) > app.log 2>&1 & APP_PID=$!
 for _ in $(seq 1 60); do curl -fsS http://localhost:8902/health >/dev/null 2>&1 && break; sleep 1; done
 body=$(curl -fsS "http://localhost:8902/checkout?cart=c1")
@@ -316,6 +334,22 @@ body=$(curl -fsS "http://localhost:8902/checkout?cart=c1")
   && ok "java: the enriched method still returns the same values" || { bad "java: response changed: $body"; tail -40 app.log; }
 code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8902/checkout?cart=")
 [ "$code" = 400 ] && ok "java: a thrown exception still reaches the caller (HTTP 400)" || bad "java: expected 400 for an empty cart, got $code"
+# Business metrics, while the app is still exporting (every 5 s with otel-local.env).
+java_ok() { curl -fsS -o /dev/null "http://localhost:8902/checkout?cart=c1"; }
+java_ok; java_ok; sleep 7; java_ok; java_ok
+JAVA_JOB="storefront/enrich-java-orders"
+panel_ok "java: the golden counter panel's query returns data" \
+  "$(golden_expr com_example_checkout_order_placed_total "$JAVA_JOB")" "com_example_checkout.*" --positive
+panel_ok "java: the golden histogram panel's p50 query returns a duration well under a second" \
+  "$(golden_expr 'histogram_quantile(0.50, sum(rate(com_example_checkout_payment_duration' "$JAVA_JOB")" "com_example_checkout.*" --positive --max 0.1
+out=$(python3 "$SRC/scripts/lgtm_check.py" query --grafana "http://localhost:$GRAFANA_PORT" --wait 30 \
+        --expr "sum(com_example_checkout_order_placed_total{job=\"$JAVA_JOB\"})")
+printf '%s' "$out" | grep -q "first value 5$" \
+  && ok "java: the counter counted the 5 successful checkouts and not the failing one" || { bad "java: expected the counter at 5"; echo "$out"; }
+out=$(python3 "$SRC/scripts/lgtm_check.py" query --grafana "http://localhost:$GRAFANA_PORT" --wait 30 \
+        --expr "max(com_example_checkout_cart_lines{job=\"$JAVA_JOB\"})")
+printf '%s' "$out" | grep -q "first value 2$" \
+  && ok "java: the gauge (from a nested class's method) holds the last value set, 2" || { bad "java: expected the gauge at 2"; echo "$out"; }
 stop    # the agent flushes from its JVM shutdown hook on SIGTERM
 span --service enrich-java-orders --name orders.loadLines --parent orders.checkout \
   && ok "java: orders.loadLines arrived, nested under orders.checkout" || bad "java: orders.loadLines missing or not under orders.checkout"
@@ -330,5 +364,5 @@ rm -f app.log
 diff -r "$WORK/java-before" "$WORK/java" >/dev/null \
   && ok "java: enrich.py remove restored every file byte for byte" || { bad "java: files differ after removal"; diff -r "$WORK/java-before" "$WORK/java" | head; }
 
-[ "$failed" -eq 0 ] && echo "ENRICH E2E PASS: every added span reached the local stack, and removal restored the code"
+[ "$failed" -eq 0 ] && echo "ENRICH E2E PASS: every added span and metric reached the local stack, and removal restored the code"
 exit "$failed"
