@@ -767,7 +767,7 @@ check "go: the dry run names the missing direct dependency (go get)" \
   'echo "$out" | grep -qF "dependency: run \`go get go.opentelemetry.io/otel\` in the project root"'
 gomod_full > "$G/go.mod"
 check "go: no dependency note when go.mod already requires go.opentelemetry.io/otel" \
-  '! enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders --dry-run | grep -q "^dependency:"'
+  '! echo "$(enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders --dry-run)" | grep -q "^dependency:"'
 out=$(enrich span --root "$G" --file orders.go --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders); rc=$?
 check "go: span applies (exit 0), with the note that a returned error is not recorded" \
   '[ "$rc" -eq 0 ] && echo "$out" | grep -q "^OK: added span" && echo "$out" | grep -q "^note: Go has no exceptions"'
@@ -963,6 +963,141 @@ PY
 enrich remove --root "$G" >/dev/null
 check "go: remove restores orders.go byte for byte" 'cmp -s tests/enrich/go-app/orders.go "$G/orders.go"'
 unset GOFLAGS GOPROXY GOTOOLCHAIN GOWORK
+fi
+
+# ================================================================== Java (#321)
+# tests/enrich/java-app, compiled and RUN with a driver against a stub of the @WithSpan annotation
+# (tests/enrich/java-stub: same name, target and retention), so no network. The span is the Java
+# agent's, so here the driver proves the code behaves the same and reads, by reflection, which
+# methods carry the annotation and with what name; tests/e2e/enrich.sh proves the agent's spans.
+# Needs a JDK 11+; in CI OTEL_AS_CODE_REQUIRE_JAVA=1 makes its absence a failure, elsewhere the
+# section is "not checked".
+JBIN="${JAVA_HOME:+$JAVA_HOME/bin/}"
+if ! "${JBIN}javac" -version >/dev/null 2>&1; then
+  if [ "${OTEL_AS_CODE_REQUIRE_JAVA:-}" = 1 ]; then
+    check "java: a JDK is installed (OTEL_AS_CODE_REQUIRE_JAVA=1)" 'false'
+  else
+    echo "NOT CHECKED: java: no JDK found, so the Java cases did not run"
+  fi
+else
+J="$TMPD/java"
+JO=shop/Orders.java
+JSRC=tests/enrich/java-app/shop/Orders.java
+jfresh() {
+  rm -rf "$J"; mkdir -p "$J"
+  cp -R tests/enrich/java-app/. "$J/"
+  cat > "$TMPD/Driver.java" <<'JAVA'
+package shop;
+
+import io.opentelemetry.instrumentation.annotations.WithSpan;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+
+public class Driver {
+  public static void main(String[] args) {
+    Orders orders = new Orders();
+    Map<String, Object> out = orders.checkout("c1");
+    System.out.println(out.get("status") + " " + out.get("totalCents"));
+    try {
+      orders.checkout("");
+    } catch (IllegalArgumentException e) {
+      System.out.println("thrown: " + e.getMessage());
+    }
+    System.out.println(Orders.describe("c1") + " | " + Orders.describe("c1", 2));
+    TreeSet<String> spans = new TreeSet<>();
+    for (Class<?> c : List.of(Orders.class, Orders.Pricing.class)) {
+      for (Method m : c.getDeclaredMethods()) {
+        WithSpan w = m.getAnnotation(WithSpan.class);
+        if (w != null) spans.add(c.getSimpleName() + "." + m.getName() + "/" + m.getParameterCount() + "=" + w.value());
+      }
+    }
+    if (!spans.isEmpty()) System.err.println(String.join("\n", spans));
+  }
+}
+JAVA
+}
+# jrun: compile the app, the driver and the stub annotation, then run the driver; the
+# annotations it finds go to $TMPD/spans.txt.
+jrun() {
+  (cd "$J" && rm -rf "$TMPD/jout" && "${JBIN}javac" -nowarn -d "$TMPD/jout" shop/*.java "$TMPD/Driver.java" \
+     "$ROOT"/tests/enrich/java-stub/io/opentelemetry/instrumentation/annotations/WithSpan.java >"$J/../javac.log" 2>&1 \
+   && "${JBIN}java" -cp "$TMPD/jout" shop.Driver 2>"$J/../spans.txt")
+}
+jfresh
+before_out=$(jrun) || before_out="BUILD FAILED"
+check "java: the fixture compiles and runs before enrichment" \
+  '[ "$before_out" != "BUILD FAILED" ] && [ ! -s "$TMPD/spans.txt" ] && echo "$before_out" | grep -qx "thrown: cart is empty"'
+snap "$J"
+out=$(enrich span --root "$J" --file $JO --function checkout --span-name orders.checkout --tracer-name enrich-java-orders --dry-run); rc=$?
+check "java: --dry-run prints the diff, exits 1, writes nothing" \
+  '[ "$rc" -eq 1 ] && echo "$out" | grep -qF "+  @io.opentelemetry.instrumentation.annotations.WithSpan(\"orders.checkout\")" && same "$J"'
+check "java: with no build file, the dry run says to put the annotations artifact on the classpath" \
+  'echo "$out" | grep -qF "dependency: no pom.xml or build.gradle found; put io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations"'
+printf '<project><dependencies></dependencies></project>\n' > "$J/pom.xml"
+check "java: with a pom.xml that lacks it, the note names pom.xml" \
+  'echo "$(enrich span --root "$J" --file $JO --function checkout --span-name orders.checkout --tracer-name t --dry-run)" | grep -qF "(the same version as your OpenTelemetry Java agent) to pom.xml"'
+printf '<project><dependencies><dependency><groupId>io.opentelemetry.instrumentation</groupId><artifactId>opentelemetry-instrumentation-annotations</artifactId></dependency></dependencies></project>\n' > "$J/pom.xml"
+check "java: no dependency note when pom.xml already has the annotations artifact" \
+  '! echo "$(enrich span --root "$J" --file $JO --function checkout --span-name orders.checkout --tracer-name t --dry-run)" | grep -q "^dependency:"'
+printf 'dependencies {\n  implementation("io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations:2.34.0")\n}\n' > "$J/build.gradle.kts"
+rm -f "$J/pom.xml"
+check "java: no dependency note when build.gradle.kts already has it" \
+  '! echo "$(enrich span --root "$J" --file $JO --function checkout --span-name orders.checkout --tracer-name t --dry-run)" | grep -q "^dependency:"'
+rm -f "$J/build.gradle.kts"
+out=$(enrich span --root "$J" --file $JO --function checkout --span-name orders.checkout --tracer-name enrich-java-orders); rc=$?
+check "java: span applies (exit 0), with the note that the agent makes the span" \
+  '[ "$rc" -eq 0 ] && echo "$out" | grep -q "^OK: added span" && echo "$out" | grep -q "^note: the OpenTelemetry Java agent makes this span"'
+check "java: the edit is insert-only" 'insert_only $JSRC "$J/$JO"'
+check "java: the block goes above the method's own annotations, below its Javadoc" \
+  'grep -A4 -F "/** Confirms a cart" "$J/$JO" | sed -n 2,5p | tr -d " " | paste -sd "|" - \
+   | grep -qxF "//otel-as-code:enrichbeginorders-checkout|@io.opentelemetry.instrumentation.annotations.WithSpan(\"orders.checkout\")|//otel-as-code:enrichendorders-checkout|@SuppressWarnings(\"unused\")"'
+enrich span --root "$J" --file $JO --function loadLines --span-name orders.loadLines --tracer-name enrich-java-orders >/dev/null
+enrich span --root "$J" --file $JO --function Orders.Pricing.total --span-name orders.total --tracer-name enrich-java-orders >/dev/null
+DL=$(grep -n "static String describe(String cartId, int n)" "$J/$JO" | cut -d: -f1)
+check "java: --line picks one of two overloads" \
+  'enrich span --root "$J" --file $JO --function describe --line "$DL" --span-name orders.describe --tracer-name enrich-java-orders >/dev/null'
+after_out=$(jrun) || after_out="BUILD FAILED"
+check "java: the enriched code compiles and behaves the same (same output, the exception still reaches the caller)" \
+  '[ "$after_out" = "$before_out" ]'
+check "java: each enriched method, and only those, carries @WithSpan with its span name" \
+  '[ "$(paste -sd "|" "$TMPD/spans.txt")" = "Orders.checkout/1=orders.checkout|Orders.describe/2=orders.describe|Orders.loadLines/1=orders.loadLines|Pricing.total/1=orders.total" ]'
+out=$(enrich list --root "$J")
+check "java: list shows the Java blocks" 'echo "$out" | grep -q "^shop/Orders.java:[0-9]*  orders-checkout$" && echo "$out" | grep -q "  orders-describe$"'
+
+# refusals
+refused "java: an overloaded name without --line is refused" "$J" "declared 2 times .*overloads" \
+  span --root "$J" --file $JO --function describe --span-name x --tracer-name t --id x3
+refused "java: --line that no declaration starts on is refused" "$J" "starts on line 1 of" \
+  span --root "$J" --file $JO --function describe --line 1 --span-name x --tracer-name t --id x2
+refused "java: a method that already has the annotation is refused" "$J" "already has a @WithSpan" \
+  span --root "$J" --file $JO --function checkout --span-name x --tracer-name t --id x4
+refused "java: an interface method with no body is refused" "$J" "has no body" \
+  span --root "$J" --file $JO --function Notifier.send --span-name x --tracer-name t
+refused "java: a constructor is refused as one" "$J" "is a constructor" \
+  span --root "$J" --file $JO --function Pricing.Pricing --span-name x --tracer-name t
+refused "java: a method that shares its line with other code is refused" "$J" "other code before it" \
+  span --root "$J" --file $JO --function two --span-name x --tracer-name t
+refused "java: --client is refused for Java" "$J" "not supported for Java" \
+  span --root "$J" --file $JO --function one --span-name x --tracer-name t --client redis
+refused "java: business metrics are refused for Java (not supported yet)" "$J" "not supported for Java yet" \
+  metric --root "$J" --file $JO --context tests/enrich/context.json --meter-name m --function checkout --at 15 --where before --name com.example.checkout.order_placed
+printf 'package shop;\nclass Broken { void x() { int a = ; } }\n' > "$J/shop/Broken.java"
+refused "java: a file that does not parse is refused" "$J" "does not parse" \
+  span --root "$J" --file shop/Broken.java --function x --span-name x --tracer-name t
+rm -f "$J/shop/Broken.java"
+
+# CRLF: the added lines keep the file's line endings.
+mkdir -p "$TMPD/jcrlf/shop"
+python3 -c 'import sys; open(sys.argv[2], "w", newline="").write(open(sys.argv[1]).read().replace("\n", "\r\n"))' $JSRC "$TMPD/jcrlf/$JO"
+enrich span --root "$TMPD/jcrlf" --file $JO --function loadLines --span-name orders.loadLines --tracer-name t >/dev/null
+check "java: a CRLF file gets CRLF lines" \
+  'python3 -c "import sys; t = open(sys.argv[1], newline=\"\").read(); sys.exit(0 if \"WithSpan(\\\"orders.loadLines\\\")\r\n\" in t and t.count(\"\n\") == t.count(\"\r\n\") else 1)" "$TMPD/jcrlf/$JO"'
+
+# removal
+enrich remove --root "$J" >/dev/null
+check "java: remove restores Orders.java byte for byte" 'cmp -s $JSRC "$J/$JO"'
 fi
 
 echo

@@ -418,6 +418,12 @@ jobs:
         with:
           go-version: '1.26'
 
+      # The Java app runs under the pinned OpenTelemetry Java agent, which makes the @WithSpan spans.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Enriched spans end to end
         run: bash tests/e2e/enrich.sh
 
@@ -426,7 +432,7 @@ jobs:
   # call, from the package (Python: sqlite3, SQLAlchemy, Redis) or from the span around the calling
   # function (Node.js, node:sqlite). Redis is a service container; everything else needs no server.
   enrich-clients:
-    name: /otel-enrich edits (JS, TS, Python, Go) and --clients one client span per call
+    name: /otel-enrich edits (JS, TS, Python, Go, Java) and --clients one client span per call
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -466,11 +472,18 @@ jobs:
         with:
           go-version: '1.26'
 
+      # The Java cases parse with the JDK's own compiler and run against a stub annotation (#321).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       # Here, not in lint-hooks: the TypeScript cases install typescript 5 and 7 and
       # @opentelemetry/api from npm, and need a pinned Node (lint-hooks has no setup-node).
-      - name: enrich.py edits to hand-written code (JavaScript, TypeScript, Python, Go), applied, run and removed (/otel-enrich, #276, #321)
+      - name: enrich.py edits to hand-written code (JavaScript, TypeScript, Python, Go, Java), applied, run and removed (/otel-enrich, #276, #321)
         env:
           OTEL_AS_CODE_REQUIRE_GO: '1'
+          OTEL_AS_CODE_REQUIRE_JAVA: '1'
         run: bash tests/enrich.test.sh
 
       - name: The coverage table matches the published packages
