@@ -11,11 +11,12 @@ pass=0; fail=0
 check() { if eval "$2"; then echo "PASS: $1"; pass=$((pass+1)); else echo "FAIL: $1"; fail=$((fail+1)); fi; }
 tt() { python3 "$ROOT/scripts/telemetry_test.py" "$@"; }
 TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
-N="$TMPD/node"; P="$TMPD/py"
-mkdir -p "$N" "$P"
+N="$TMPD/node"; P="$TMPD/py"; G="$TMPD/go"
+mkdir -p "$N" "$P" "$G"
+cp tests/enrich/go-app/*.go "$G/"
 cp -R tests/enrich/node-app/. "$N/"
 cp fixtures/python-greenfield/app.py "$P/"; printf 'from app import app\n' > "$P/main.py"
-NSPEC=tests/telemetry-test/node.spec.json; PSPEC=tests/telemetry-test/python.spec.json
+NSPEC=tests/telemetry-test/node.spec.json; PSPEC=tests/telemetry-test/python.spec.json; GSPEC=tests/telemetry-test/go.spec.json
 snap() { (cd "$1" && find . -type f -exec shasum {} + | sort) > "$TMPD/snap"; }
 same() { (cd "$1" && find . -type f -exec shasum {} + | sort) | cmp -s - "$TMPD/snap"; }
 # spec_with <base spec> <python expression changing `s`>: a changed copy of a spec, on stdout.
@@ -109,7 +110,7 @@ check "node: a notCovered entry cannot break out of its comment line" \
 rm "$N/otel.test.cjs"
 
 # ================================================================== refusals
-refused "spec: an unsupported language is refused" "$N" "$NSPEC" 's["language"] = "go"' "nodejs or python"
+refused "spec: an unsupported language is refused" "$N" "$NSPEC" 's["language"] = "ruby"' "nodejs, python or go"
 refused "spec: a start argument with shell characters is refused" "$N" "$NSPEC" 's["start"] = ["index.js; rm -rf /"]' "list of arguments"
 refused "spec: a start script that does not exist is refused" "$N" "$NSPEC" 's["start"] = ["-r", "./tracing.js", "nope.js"]; del s["startScript"]' "script that exists"
 refused "spec: startScript must match the package.json script" "$N" "$NSPEC" 's["start"] = ["index.js"]' "make .start. match it"
@@ -199,6 +200,69 @@ check "python: placeholder-shaped text in the request body is left as it is" \
   'python3 -m py_compile "$P/test_otel.py" && grep -qF "__SPANS__ __APP__ __BOOTSTRAP__" "$P/test_otel.py"'
 rm -rf "$P/test_otel.py" "$P/__pycache__"
 check "no placeholder is left unfilled in either golden" '! grep -nE "__[A-Z_]+__" tests/snapshots/telemetry-test/otel.test.cjs tests/snapshots/telemetry-test/test_otel.py | grep -v "__name__\|__file__\|__dirname"'
+
+# ================================================================== Go (#321)
+GG=tests/snapshots/telemetry-test/otel_test.go
+out=$(tt render --root "$G" --spec "$GSPEC"); rc=$?
+check "go: render writes otel_test.go and says what it asserts" \
+  '[ "$rc" -eq 0 ] && echo "$out" | grep -q "^OK: wrote otel_test.go (4 span(s), 1 metric(s) asserted, plus the request.s duration metric)"'
+check "go: the rendered file equals the golden" 'cmp -s "$G/otel_test.go" "$GG"'
+check "go: the test declares the package the directory's files declare" 'grep -qx "package main" "$GG"'
+check "go: the header says what it protects, how it works (gRPC receiver, no flush needed) and how to run it" \
+  'grep -q "^// What this protects: GET /checkout?cart=c1" "$GG" && grep -qF "small OTLP/gRPC receiver" "$GG" \
+   && grep -qF "so it does not depend on a flush" "$GG" && grep -q "^// Run it: go test -run TestTelemetry .$" "$GG"'
+check "go: the expected values are the spec's, as Go literals" \
+  'grep -qF "}{\"GET /checkout\", []string{\"orders.handle\", \"orders.checkout\", \"orders.loadLines\"}, []string{\"com.example.checkout.order_placed\"}, \"http.server.request.duration\"}" "$GG" \
+   && grep -qF "var otelTestFixedEnv = map[string]string{\"APP_MODE\": \"test\"}" "$GG" && grep -qF "}{\"GET\", \"/checkout?cart=c1\", \"\", 200}" "$GG"'
+check "go: the receiver serves traces, metrics and logs over gRPC; the service gets short export intervals" \
+  'grep -qF "coltrace.RegisterTraceServiceServer(srv" "$GG" && grep -qF "colmetrics.RegisterMetricsServiceServer(srv" "$GG" && grep -qF "collogs.RegisterLogsServiceServer(srv" "$GG" \
+   && grep -qF "\"OTEL_EXPORTER_OTLP_PROTOCOL=grpc\"" "$GG" && grep -qF "\"OTEL_BSP_SCHEDULE_DELAY=200\"" "$GG" && grep -qF "\"OTEL_METRIC_EXPORT_INTERVAL=500\"" "$GG"'
+check "go: no other OTEL_ variable of the developer's shell reaches the service" 'grep -qF "if !strings.HasPrefix(kv, \"OTEL_\") {" "$GG"'
+check "go: the failure with nothing at all names InitOtel and otelhttp" \
+  'grep -qF "No telemetry arrived at all, so the service probably no longer calls InitOtel (or no longer wraps its handler with otelhttp)." "$GG"'
+if command -v gofmt >/dev/null 2>&1; then
+  check "go: the golden is gofmt-clean" '[ -z "$(gofmt -l "$GG")" ]'
+else
+  echo "NOT CHECKED: go: gofmt is not installed (the e2e job checks the golden with gofmt and go vet)"
+fi
+check "go: a second render with nothing changed is a no-op" 'tt render --root "$G" --spec "$GSPEC" | grep -q "already up to date"'
+rm "$G/otel_test.go"
+check "path: prints where the Go test goes" '[ "$(tt path --root "$G" --spec "$GSPEC")" = "otel_test.go" ]'
+mkdir -p "$TMPD/gopkg"; printf 'package orders\n\nfunc F() {}\n' > "$TMPD/gopkg/a.go"
+out=$(spec_with "$GSPEC" 'pass' | tt render --root "$TMPD/gopkg" --spec - --dry-run 2>&1)
+check "go: a package that is not main gets a test in that package" 'echo "$out" | grep -qx "+package orders"'
+spec_with "$GSPEC" "s['request']['method'] = 'POST'; $tricky" | tt render --root "$G" --spec - >/dev/null
+check "go: a request body full of quotes is one Go string literal, and round-trips as data" \
+  'python3 - "$G/otel_test.go" <<PY
+import json, re, sys
+src = open(sys.argv[1]).read()
+lit = re.search(r"^\}\{\"POST\", \"/checkout\?cart=c1\", (\".*\"), 200\}$", src, re.M).group(1)
+body = json.loads(json.loads(lit))
+sys.exit(0 if body["n"] is None and body["ok"] is True and "process.exit" in body["note"] else 1)
+PY'
+rm "$G/otel_test.go"
+spec_with "$GSPEC" 's["notCovered"] = [{"name": "x */ os.Exit(1) /*", "reason": "line one\nos.Exit(1)"}]' | tt render --root "$G" --spec - >/dev/null
+check "go: a notCovered entry cannot break out of its comment line" \
+  '[ "$(grep -c "^os.Exit" "$G/otel_test.go")" = 0 ] && grep -q "^//   - x \* / os.Exit(1) /\*: line one os.Exit(1)$" "$G/otel_test.go"'
+rm "$G/otel_test.go"
+spec_with "$GSPEC" 's["request"]["method"] = "POST"; s["request"]["json"] = {"a": "__SPANS__ __PACKAGE__ __MAIN_PACKAGE__"}' | tt render --root "$G" --spec - >/dev/null
+check "go: placeholder-shaped text in the request body is left as it is" 'grep -qF "__SPANS__ __PACKAGE__ __MAIN_PACKAGE__" "$G/otel_test.go"'
+rm "$G/otel_test.go"
+out=$(spec_with "$GSPEC" 's["requestMetric"] = False' | tt render --root "$G" --spec - --dry-run 2>&1)
+check "request metric: turned off, the go test checks nothing for it and says so" \
+  'echo "$out" | grep -qF "\"com.example.checkout.order_placed\"}, \"\"}" && echo "$out" | grep -q "^+// Not checked: the request.s duration metric"'
+refused "go: a start command is refused (the test builds the package itself)" "$G" "$GSPEC" 's["start"] = ["./svc"]' "not used for Go"
+refused "go: a python app is refused" "$G" "$GSPEC" 's["app"] = "main:app"' "not used for Go"
+refused "go: a mainPackage that climbs out is refused" "$G" "$GSPEC" 's["mainPackage"] = "../other"' "no \.\."
+refused "go: an absolute mainPackage is refused" "$G" "$GSPEC" 's["mainPackage"] = "/usr/local"' "mainPackage"
+refused "go: a mainPackage with a shell character is refused" "$G" "$GSPEC" 's["mainPackage"] = "./cmd;id"' "mainPackage"
+refused "go: a mainPackage that is not a Go package is refused" "$G" "$GSPEC" 's["mainPackage"] = "./cmd/server"' "not a Go package"
+mkdir -p "$TMPD/nogo"
+refused "go: a service root with no Go files is refused" "$TMPD/nogo" "$GSPEC" 'pass' "no Go source files"
+mkdir -p "$TMPD/twopkg"; printf 'package a\n' > "$TMPD/twopkg/a.go"; printf 'package b\n' > "$TMPD/twopkg/b.go"
+refused "go: a directory whose files declare two packages is refused" "$TMPD/twopkg" "$GSPEC" 'pass' "more than one package"
+refused "go: a port variable that is not a name is refused" "$G" "$GSPEC" 's["portEnv"] = "PORT x"' "environment variable name"
+check "no placeholder is left unfilled in the Go golden" '! grep -nE "__[A-Z_]+__" "$GG"'
 
 snap "$N"
 msg=$(printf '{not json' | tt render --root "$N" --spec - 2>&1); rc=$?

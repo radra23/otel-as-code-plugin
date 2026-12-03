@@ -1,0 +1,29 @@
+{
+  "language": "go",
+  "serviceRoot": ".",
+  "serviceName": "enrich-go-orders",
+  "portEnv": "PORT",
+  "env": {
+    "APP_MODE": "test"
+  },
+  "request": {
+    "method": "GET",
+    "path": "/checkout?cart=c1",
+    "expectStatus": 200
+  },
+  "serverSpan": "GET /checkout",
+  "spans": [
+    "orders.handle",
+    "orders.checkout",
+    "orders.loadLines"
+  ],
+  "metrics": [
+    "com.example.checkout.order_placed"
+  ],
+  "notCovered": [
+    {
+      "name": "describe",
+      "reason": "no route calls describe()"
+    }
+  ]
+}

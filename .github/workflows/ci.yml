@@ -594,6 +594,11 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The Go service builds against the golden go.mod (OpenTelemetry Go v1.47, Go 1.26) (#321).
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
       - name: Generated telemetry tests end to end
         run: bash tests/e2e/telemetry-test.sh
 

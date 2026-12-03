@@ -67,7 +67,7 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   one place the plugin edits its own generated bootstrap after writing it, as a marked block at the
   end of the file; `/otel-instrument` drops that block on a regeneration and says so.
   `tests/e2e/enrich-clients.sh` counts client spans on the console exporter; only Redis, Postgres (psycopg, psycopg2, asyncpg, aiopg) and MySQL (PyMySQL, mysql-connector-python, mysqlclient, which CI also builds against `libmysqlclient-dev`) need a server (CI service containers, required there by `OTEL_AS_CODE_REQUIRE_REDIS=1`, `OTEL_AS_CODE_REQUIRE_POSTGRES=1` and `OTEL_AS_CODE_REQUIRE_MYSQL=1`, "not checked" elsewhere).
-- `/otel-test` writes a telemetry test into the user's service (`otel.test.cjs`, `test_otel.py`;
+- `/otel-test` writes a telemetry test into the user's service (`otel.test.cjs`, `test_otel.py`, `otel_test.go`;
   the names live in `hooks/otel-paths.sh` as `otel_test_globs`, apart from the bootstrap names so
   `/otel-instrument` never mistakes a test for a bootstrap). `scripts/telemetry_test.py` renders it
   from a spec and checks every spec value before it reaches the generated code; the command never
@@ -76,8 +76,13 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   capture differently on purpose: Python uses the SDK's in-memory exporter in process; Node.js
   starts the service as a child process and receives OTLP/JSON on loopback, because NodeSDK takes
   over the global provider (an in-memory provider registered before or after it captured nothing)
-  and the SDK's test classes were renamed between releases while the wire format is stable. A
-  change to either template is proven in `tests/e2e/telemetry-test.sh`, which runs the generated
+  and the SDK's test classes were renamed between releases while the wire format is stable. Go
+  (#321) builds the service and starts it the same way, but the Go bootstrap exports OTLP over
+  gRPC only, so the test runs an OTLP/gRPC receiver (`go.opentelemetry.io/proto/otlp` and
+  `google.golang.org/grpc`, already in the service's `go.sum` through the exporters); it waits with
+  short export intervals instead of relying on a flush at exit, because the generated Go wiring
+  only shuts the SDK down through `defer` in `main`, which SIGTERM skips. A
+  change to any template is proven in `tests/e2e/telemetry-test.sh`, which runs the generated
   tests on real apps and requires them to FAIL, naming the gap, when instrumentation is removed.
   FastAPI 0.142.0 and later makes its own request span whenever a provider is registered, so
   "the request's span is missing" cannot prove the bootstrap is loaded there: the Python test
