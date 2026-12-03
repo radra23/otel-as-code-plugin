@@ -47,7 +47,13 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   `tests/enrich.test.sh` that RUNS the enriched code against the stub API, and a span assertion in
   `tests/e2e/enrich.sh`. `enrich.py metric` emits only a name that is a confirmed counter, histogram
   or gauge in the cache (kind and unit come from there, never from an argument), and adds no metric
-  attributes. The Grafana golden's business panels are proven by running their OWN queries, read out
+  attributes. Java (#321) is the one language whose span is not API calls: one `@WithSpan` line
+  (full name, no import) that the Java agent `/otel-instrument` sets up turns into the span, so
+  there is no tracer block; `enrich.py` parses and finds the method with the JDK's own parser
+  (`JavacTask.parse()`, run by `java` on a helper embedded in the script, no classpath), and
+  `tests/enrich.test.sh` can only read the annotation back by reflection, while
+  `tests/e2e/enrich.sh` runs the real agent for the spans and the exception's error status.
+  The Grafana golden's business panels are proven by running their OWN queries, read out
   of the `.snap`, against the local stack in that e2e: change a business-panel query shape in
   `terraform-patterns` and the golden together, and let that job say whether Prometheus agrees.
 - `/otel-enrich --clients` keeps to one client span per call. `scripts/client-coverage.json` is the

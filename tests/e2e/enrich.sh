@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/e2e/enrich.sh
-# Proves /otel-enrich's spans end to end, for Node.js and Python, against the pinned
+# Proves /otel-enrich's spans end to end, for Node.js, TypeScript, Python, Go and Java, against the pinned
 # grafana/otel-lgtm stack from the golden compose file:
 #   - Node: tests/enrich/node-app + the golden tracing.js; spans around an async function, an
 #     arrow function and a class method (scripts/enrich.py span).
@@ -13,6 +13,9 @@
 #     handler (from the request's context), a func and a method (from their ctx), and the counter
 #     and the histogram, built with the real go.opentelemetry.io/otel the golden pins, behind
 #     otelhttp (#321).
+#   - Java: tests/enrich/java-app under the pinned OpenTelemetry Java agent; @WithSpan on a method,
+#     a static method and a nested class's method, nested under the agent's server span, and the
+#     thrown exception recorded on the span (#321).
 # Asserts, reading back the way /otel-enrich does (scripts/lgtm_check.py span, Tempo through
 # Grafana's datasource proxy): each span arrives, nested where the code nests it; a thrown error
 # is recorded on the span and still reaches the caller; and `enrich.py remove` restores every file
@@ -22,8 +25,8 @@
 # emits the counter and the histogram the Grafana golden has panels for, and the panels' OWN
 # queries, read out of tests/snapshots/grafana/main.tf.snap, must return data from the stack's
 # Prometheus. The Python app does the same against the documented query shapes.
-# Needs Docker with compose, Node 18+, Python 3.9+ with venv, Go 1.26+, and network for the image,
-# npm, pip and the Go module proxy.
+# Needs Docker with compose, Node 18+, Python 3.9+ with venv, Go 1.26+, a JDK 11+, and network for
+# the image, npm, pip, the Go module proxy, Maven Central and the agent's GitHub release.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SRC=$PWD
@@ -273,6 +276,59 @@ enrich remove --root . >/dev/null
 rm -f app.log
 diff -r "$WORK/go-before" "$WORK/go" >/dev/null \
   && ok "go: enrich.py remove restored every file byte for byte" || { bad "go: files differ after removal"; diff -r "$WORK/go-before" "$WORK/go" | head; }
+
+# ---------------------------------------------------------------- Java
+# tests/enrich/java-app compiled against the real annotations artifact at the agent's version (and
+# the opentelemetry-api version that artifact's POM names), run under the pinned Java agent, which
+# makes the @WithSpan spans. Nothing of the agent's version is written here: it is read from the
+# generator, as tests/e2e/log-trace-ids.sh does.
+mkdir -p "$WORK/java"
+cp -R "$SRC/tests/enrich/java-app/." "$WORK/java/"
+cd "$WORK/java"
+cp -R "$WORK/java" "$WORK/java-before"
+JAVA_AGENT_VERSION=$(sed -n 's/^OTEL_JAVA_AGENT_VERSION = //p' "$SRC/agents/instrumentation-gen.md")
+MVN=https://repo1.maven.org/maven2
+ANN="$MVN/io/opentelemetry/instrumentation/opentelemetry-instrumentation-annotations/$JAVA_AGENT_VERSION/opentelemetry-instrumentation-annotations-$JAVA_AGENT_VERSION"
+mkdir -p "$WORK/jlib"
+curl -fsSLo "$WORK/jlib/agent.jar" \
+  "https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v${JAVA_AGENT_VERSION}/opentelemetry-javaagent.jar"
+curl -fsSLo "$WORK/jlib/annotations.jar" "$ANN.jar"
+API_VERSION=$(curl -fsSL "$ANN.pom" | python3 -c '
+import re, sys
+pom = sys.stdin.read()
+m = re.search(r"<artifactId>opentelemetry-api</artifactId>\s*<version>([^<]+)</version>", pom)
+print(m.group(1) if m else "")')
+[ -n "$API_VERSION" ] || bad "java: the annotations POM names no opentelemetry-api version"
+curl -fsSLo "$WORK/jlib/api.jar" "$MVN/io/opentelemetry/opentelemetry-api/$API_VERSION/opentelemetry-api-$API_VERSION.jar"
+JCP="$WORK/jlib/annotations.jar:$WORK/jlib/api.jar"
+JO=shop/Orders.java
+enrich span --root . --file $JO --function checkout --span-name orders.checkout --tracer-name enrich-java-orders >/dev/null
+enrich span --root . --file $JO --function loadLines --span-name orders.loadLines --tracer-name enrich-java-orders >/dev/null
+enrich span --root . --file $JO --function Pricing.total --span-name orders.total --tracer-name enrich-java-orders >/dev/null
+javac -Werror -d "$WORK/jout" -cp "$JCP" shop/*.java \
+  && ok "java: the enriched app compiles against opentelemetry-instrumentation-annotations $JAVA_AGENT_VERSION, warning-free" \
+  || bad "java: javac failed (or warned) on the enriched app"
+(set -a; . "$WORK/stack/otel-local.env"; set +a; export OTEL_SERVICE_NAME=enrich-java-orders PORT=8902
+ exec java -javaagent:"$WORK/jlib/agent.jar" -cp "$WORK/jout:$JCP" shop.App) > app.log 2>&1 & APP_PID=$!
+for _ in $(seq 1 60); do curl -fsS http://localhost:8902/health >/dev/null 2>&1 && break; sleep 1; done
+body=$(curl -fsS "http://localhost:8902/checkout?cart=c1")
+[ "$body" = '{"status":"confirmed","totalCents":900}' ] \
+  && ok "java: the enriched method still returns the same values" || { bad "java: response changed: $body"; tail -40 app.log; }
+code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8902/checkout?cart=")
+[ "$code" = 400 ] && ok "java: a thrown exception still reaches the caller (HTTP 400)" || bad "java: expected 400 for an empty cart, got $code"
+stop    # the agent flushes from its JVM shutdown hook on SIGTERM
+span --service enrich-java-orders --name orders.loadLines --parent orders.checkout \
+  && ok "java: orders.loadLines arrived, nested under orders.checkout" || bad "java: orders.loadLines missing or not under orders.checkout"
+span --service enrich-java-orders --name orders.total --parent orders.checkout \
+  && ok "java: orders.total (a nested class's method) arrived, nested under orders.checkout" || bad "java: orders.total missing or not under orders.checkout"
+span --service enrich-java-orders --name orders.checkout --parent "GET /checkout" \
+  && ok "java: orders.checkout arrived, inside the request's trace (the agent's server span)" || { bad "java: orders.checkout missing or not under GET /checkout"; tail -40 app.log; }
+span --service enrich-java-orders --name orders.loadLines --status error \
+  && ok "java: the thrown exception is recorded on the span (error status)" || bad "java: no orders.loadLines span with an error"
+enrich remove --root . >/dev/null
+rm -f app.log
+diff -r "$WORK/java-before" "$WORK/java" >/dev/null \
+  && ok "java: enrich.py remove restored every file byte for byte" || { bad "java: files differ after removal"; diff -r "$WORK/java-before" "$WORK/java" | head; }
 
 [ "$failed" -eq 0 ] && echo "ENRICH E2E PASS: every added span reached the local stack, and removal restored the code"
 exit "$failed"

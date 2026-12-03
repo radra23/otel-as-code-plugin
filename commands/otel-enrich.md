@@ -28,17 +28,21 @@ Because it edits hand-written code, three things hold every time:
    refuses unless the result still parses. Never make or adjust these edits with Edit/Write.
 
 The added code calls the plain OpenTelemetry API (no helper file), which does nothing when no SDK
-is loaded, so the code keeps working if the bootstrap is ever removed.
+is loaded, so the code keeps working if the bootstrap is ever removed. Java's is one annotation,
+which does nothing without the Java agent.
 
 All three work in **Node.js (`.js`, `.cjs`, `.mjs`, and TypeScript `.ts`, `.mts`, `.cts`)** and
 **Python**. **Go** (`.go`) has spans and business metrics; `--clients` refuses a Go file, and a
-`_test.go` file is refused (#321). JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
+`_test.go` file is refused (#321). **Java** (`.java`) has spans only, made by the OpenTelemetry Java
+agent that `/otel-instrument` sets up: business metrics and `--clients` refuse a Java file (the
+agent already traces the clients it supports). JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
 business `dimension` attributes and a business span kind. Say so if asked, and do not improvise
 them.
 
 ## Flags
 - `<file>:<function>`: the file, and the function as `name` or `Class.method` (Go: `Func` or
-  `Type.Method`, the receiver's type without `*`). Required. If the
+  `Type.Method`, the receiver's type without `*`; Java: `method`, `Class.method` or
+  `Outer.Inner.method`). Required. If the
   user described the function in words instead, find it, then confirm the file and name with them
   before going on.
 - `--business`: emit the confirmed business metrics instead (see "Business metrics" below).
@@ -96,6 +100,11 @@ change. If <function> throws, the error is recorded on the span and still thrown
 For Go, say instead of the last sentence: "Go has no exceptions: the span times <function>, but an
 error it returns is not recorded on the span." (The script prints that as a `note:`.)
 
+For Java, say instead: "This adds one line above <method>, `@WithSpan("<span name>")`. The
+OpenTelemetry Java agent turns it into a span every time the method runs; if the method throws,
+the exception is recorded on the span and still thrown to the caller. Without the agent the line
+does nothing." (The script prints the agent part as a `note:`.)
+
 On `REFUSED:` (exit 2) nothing can be written. Report the reason as given and what the user can
 do; the common ones:
 - *arrow function with an expression body*, *code on the same line as its brace*: the function has
@@ -116,6 +125,14 @@ do; the common ones:
 - Go, *context parameter is named `_`* or *has no name*: it needs a name for the span to start
   from; renaming the parameter is the user's edit.
 - Go, *gofmt is not on PATH*: the edited file is checked with `gofmt -e`, which comes with Go.
+- Java, *declared N times (overloads?)*: ask which one, then pass `--line` with the line its
+  declaration (or its name) is on.
+- Java, *has no body* (an interface or abstract method): the agent spans only code that runs.
+  Offer the implementing class's method.
+- Java, *starts on a line that has other code before it*: the declaration has to be on its own
+  line first, which is the user's edit.
+- Java, *java is not on PATH*, *a JRE*: the file is checked with the JDK's own parser, so a JDK 11
+  or later is needed (`JAVA_HOME` is used first).
 
 If `--dry-run` was passed, stop here, with a non-zero exit when there was a diff.
 
@@ -129,7 +146,9 @@ If the preview printed a `dependency:` line, the code now imports the OpenTeleme
 directly, so it must be a declared dependency. Show the exact command for the project's package
 manager (read the lockfile: `npm install @opentelemetry/api`, `pnpm add`, `yarn add`; for Python,
 the line to add to the file the note named; for Go, `go get go.opentelemetry.io/otel` in the
-module the note named) and ask before running it. If the user declines, say
+module the note named; for Java, the `io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations`
+dependency at the Java agent's version, as a Maven `<dependency>` or a Gradle `implementation` line
+in the file the note named) and ask before running it. If the user declines, say
 that the import works today only because another package happens to bring it in.
 
 ## Step 5: Say how to see it, then offer the check
@@ -449,6 +468,20 @@ The Go `otel-tracer` block is its own `import otelTrace "go.opentelemetry.io/ote
 (the file's import block is not touched) and a tracer variable named after the file
 (`orders.go` → `otelTracerOrders`): a package-level name is shared by every file of the package,
 so one name for all would be declared twice. The result is `gofmt`-clean.
+
+Java: one block above the method (above its own annotations, below its Javadoc), with the
+annotation's full name so the file's imports are not touched, and no tracer block:
+
+```java
+  /** Confirms a cart. */
+  // otel-as-code: enrich begin orders-checkout
+  @io.opentelemetry.instrumentation.annotations.WithSpan("orders.checkout")
+  // otel-as-code: enrich end orders-checkout
+  public Order checkout(String cartId) {
+```
+
+The span is the agent's: its instrumentation scope is the agent's annotation support, not the
+tracer name, and it nests under the agent's server span like any other.
 
 TypeScript gets the same blocks, always with `import`, and two differences, both so the project
 still type-checks under `strict`: the callback carries the function's own return type
