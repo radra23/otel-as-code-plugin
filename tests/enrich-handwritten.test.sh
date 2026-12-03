@@ -57,6 +57,32 @@ check "a service with none says so" \
 msg=$(enrich handwritten --root "$A" --service-root ../.. 2>&1); rc=$?
 check "a --service-root outside the project is refused" '[ "$rc" -eq 2 ] && grep -q "^REFUSED: " <<<"$msg"'
 
+# Go (#321): otel.Tracer( / otel.Meter( under any import name; enrichment blocks, the generated
+# bootstrap and the generated test skipped; a _test.go file's tracer is the test's, not reported.
+GA="$TMPD/goapp"
+mkdir -p "$GA"; cp tests/enrich/go-app/*.go "$GA/"
+cp tests/snapshots/instrument/go/tracing.go tests/snapshots/telemetry-test/otel_test.go "$GA/"
+printf 'module enrichapp\n\ngo 1.26\n' > "$GA/go.mod"
+if command -v gofmt >/dev/null 2>&1; then
+  enrich span --root "$GA" --file orders.go --function Checkout --span-name orders.checkout --tracer-name t >/dev/null
+fi
+cat > "$GA/hand.go" <<'GO'
+package main
+
+import (
+	api "go.opentelemetry.io/otel"
+)
+
+var handTracer = api.Tracer("hand-made")
+
+// var old = api.Meter("retired")
+var handMeter = api.Meter(`hand-meter`)
+GO
+printf 'package main\n\nimport "go.opentelemetry.io/otel"\n\nvar testTracer = otel.Tracer("in-a-test")\n' > "$GA/hand_test.go"
+out=$(enrich handwritten --root "$GA")
+check "go: a hand-written Tracer and Meter are reported, under any import name" \
+  '[ "$out" = "$(printf "hand.go:7  tracer hand-made\nhand.go:10  meter hand-meter")" ]'
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

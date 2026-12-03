@@ -14,8 +14,12 @@
 #     status code, which the generated dashboards read. Broken by putting the old HTTP names on
 #     the wire (FastAPI through the instrumentation package, Flask without the deployment's
 #     OTEL_SEMCONV_STABILITY_OPT_IN): every span still arrives, and the test must fail anyway.
+#   - Go: tests/enrich/go-app + the golden tracing.go, go.mod and go.sum, enriched with three spans
+#     and the counter. The test builds the service and receives OTLP/gRPC itself. Broken four ways:
+#     the counter removed, one span removed, the InitOtel call removed, the otelhttp wrapper
+#     removed (#321).
 # The rendered files must equal the goldens in tests/snapshots/telemetry-test/. No Docker.
-# Needs Node 18+, Python 3.9+ with venv, and network for npm and pip.
+# Needs Node 18+, Python 3.9+ with venv, Go 1.26+, and network for npm, pip and the Go proxy.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SRC=$PWD
@@ -210,6 +214,57 @@ grep -qF "the request's own span" "$WORK/run.log" \
   || ok "flask: the old-name failure blames only the metric"
 render --root . --spec "$SRC/tests/telemetry-test/flask.spec.json" --force >/dev/null
 passes "flask: restored, it passes again" "${FLASK_TEST[@]}"
+
+# ---------------------------------------------------------------- Go (#321)
+mkdir -p "$WORK/go"
+cp "$SRC"/tests/enrich/go-app/*.go "$SRC/tests/snapshots/instrument/go/tracing.go" \
+   "$SRC/tests/snapshots/instrument/go/go.mod" "$SRC/tests/snapshots/instrument/go/go.sum" "$WORK/go/"
+cd "$WORK/go"
+GOR=orders.go
+enrich span --root . --file $GOR --function HandleCheckout --span-name orders.handle --tracer-name enrich-go-orders >/dev/null
+enrich span --root . --file $GOR --function Checkout --span-name orders.checkout --tracer-name enrich-go-orders >/dev/null
+enrich span --root . --file $GOR --function loadLines --span-name orders.loadLines --tracer-name enrich-go-orders >/dev/null
+metric --root . --file $GOR --function Checkout --at "$(ln_of $GOR 'return map[string]any{"cartId"')" --where before \
+  --name com.example.checkout.order_placed --meter-name enrich-go-orders >/dev/null
+render --root . --spec "$SRC/tests/telemetry-test/go.spec.json" >/dev/null
+cmp -s otel_test.go "$SRC/tests/snapshots/telemetry-test/otel_test.go" \
+  && ok "go: the rendered test equals the golden" || bad "go: the rendered test differs from the golden"
+[ -z "$(gofmt -l otel_test.go)" ] && ok "go: the generated test is gofmt-clean" || bad "go: gofmt would change the generated test"
+go vet . > "$WORK/run.log" 2>&1 && ok "go: go vet is clean on the service with its generated test" || { bad "go: go vet reports problems"; tail -20 "$WORK/run.log"; }
+GO_TEST=(go test -run TestTelemetry -count=1 .)
+passes "go: the generated test passes on the instrumented, enriched service" "${GO_TEST[@]}"
+cp $GOR "$WORK/orders.keep"; cp main.go "$WORK/main.keep"
+restore_go() { cp "$WORK/orders.keep" $GOR; cp "$WORK/main.keep" main.go; }
+enrich remove --root . --id metric-com-example-checkout-order-placed >/dev/null
+fails_with "go: the counter removed: the test fails and names it" 'metric "com.example.checkout.order_placed"' 'span "' "${GO_TEST[@]}"
+restore_go
+enrich remove --root . --id orders-loadlines >/dev/null
+fails_with "go: one span removed: the test fails and names it" 'span "orders.loadLines"' 'metric "' "${GO_TEST[@]}"
+restore_go
+python3 - main.go <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = "shutdown, err := InitOtel(context.Background())"
+assert old in s
+open(p, "w").write(s.replace(old, "shutdown, err := func(context.Context) (func(context.Context) error, error) {\n\t\treturn func(context.Context) error { return nil }, nil\n\t}(context.Background())"))
+PY
+fails_with "go: the InitOtel call removed: the test fails and says nothing arrived" "No telemetry arrived at all, so the service probably no longer calls InitOtel" - "${GO_TEST[@]}"
+restore_go
+python3 - main.go <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = 'Handler: otelhttp.NewHandler(mux, "enrich-go-orders")'
+assert old in s
+s = s.replace(old, "Handler: mux").replace('\t"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"\n', "")
+open(p, "w").write(s)
+PY
+fails_with "go: the otelhttp wrapper removed: the request's span is named, the enriched spans are not" \
+  "the request's own span \"GET /checkout\"" 'span "orders.' "${GO_TEST[@]}"
+grep -qF 'metric "http.server.request.duration"' "$WORK/run.log" \
+  && ok "go: ... and so is the request's duration metric the dashboards read" || { bad "go: the duration metric was not named"; tail -20 "$WORK/run.log"; }
+restore_go
+passes "go: restored, it passes again" "${GO_TEST[@]}"
+cd "$SRC"
 
 [ "$failed" -eq 0 ] && echo "TELEMETRY TEST E2E PASS: the generated tests pass when instrumented and fail, naming the gap, when not"
 exit "$failed"

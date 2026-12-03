@@ -24,11 +24,17 @@ It needs no backend and sends nothing off the machine:
   production does, on a free port, with the exporter pointed at a small receiver inside the test.
 - **Python** (`test_otel.py`, `unittest`, which pytest also runs): calls the ASGI or WSGI app in
   the test process, with the SDK's in-memory exporter in place of the real one.
+- **Go** (`otel_test.go`, `go test`, no new dependency): builds the service and starts it on a free
+  port, with the exporter pointed at a small OTLP/gRPC receiver inside the test. The receiver uses
+  `go.opentelemetry.io/proto/otlp` and `google.golang.org/grpc`, which the generated bootstrap's
+  gRPC exporters already bring into `go.mod`. It waits for the telemetry while the service runs
+  (short export intervals), so it does not depend on a flush when the service stops.
 
 The file is rendered by `scripts/telemetry_test.py` from a small spec. Never write or adjust the
 test with Write/Edit: build the spec, and let the script write the file.
 
-Other languages are not supported yet. Say so if asked, and do not hand-write a test for them.
+Other languages (Java, .NET, Ruby, Rust, PHP) are not supported yet. Say so if asked, and do not
+hand-write a test for them.
 
 ## Flags
 - `--service <id>`: the service to test. Otherwise selected as `/otel-instrument` Step 2 does.
@@ -43,8 +49,8 @@ Load `.claude/otel-context.json` as `/otel-instrument` Step 1 does (freshness ru
 `/otel-init` Step 1; a stale or absent cache is refreshed as a merge, never a replace), and select
 the service.
 
-- Its `language` must be `nodejs` or `python`, and its `runtime` must not be `browser`. Otherwise
-  stop: "/otel-test supports Node.js and Python services today."
+- Its `language` must be `nodejs`, `python` or `go`, and its `runtime` must not be `browser`.
+  Otherwise stop: "/otel-test supports Node.js, Python and Go services today."
 - It must already have its bootstrap (`service.existingOtel.bootstrapFiles`, else the
   `otel_bootstrap_globs` names under its `rootDir`). If not, stop and point at `/otel-instrument`:
   there is no telemetry to protect yet.
@@ -109,14 +115,16 @@ Work out, by reading the code:
 **The request span's name** is `<METHOD> <route template>`, written the way the framework writes
 the route: `POST /checkout`, `GET /items/:id` (Express), `GET /items/{item_id}` (FastAPI),
 `GET /items/<int:item_id>` (Flask), `GET /api/items/[id]` and the catch-all
-`GET /api/auth/[...nextauth]` (Next.js). If you are not sure, Step 4 tells you: the failure lists the
-spans that did arrive.
+`GET /api/auth/[...nextauth]` (Next.js), `GET /items/{id}` (Go's `net/http` mux pattern, under
+otelhttp; a path without a pattern, such as one a router outside the standard mux handles, is the
+bare method, `GET`). If you are not sure, Step 4 tells you: the failure lists the spans that did
+arrive.
 
 **What the service needs before it answers.** A service that reads secrets or base URLs at start
 (an auth secret, a trusted-host flag, a public URL) answers nothing without them, and a test that
 leans on the developer's own shell passes on one machine and fails in CI. Put fixed, test-only
-values in the spec's `env` (`{"AUTH_SECRET": "test-only-secret"}`): the Node.js test gives them to
-the service it starts, and the Python test sets them before it imports the app. They are written
+values in the spec's `env` (`{"AUTH_SECRET": "test-only-secret"}`): the Node.js and Go tests give
+them to the service they start, and the Python test sets them before it imports the app. They are written
 into the test file in plain text, so they are dummy values and never a real secret. `OTEL_*`
 variables and the port variable are the test's own and are refused. Tell the user which variables
 the chosen route needed.
@@ -144,6 +152,12 @@ this service, and the test then says in its header that it is not checked.
   `node_modules`), and starts it after the `start` arguments, which may then be empty. Two matches
   or none is a failure that says so. The build can be slow; `OTEL_TEST_SKIP_BUILD=1` skips it when
   the output is already fresh. Not together with `startScript`.
+- Go: the test file goes in `serviceRoot`, which must be a Go package directory (its `package`
+  line is read from the files there). `mainPackage` is the package `go build` makes the service
+  from, relative to it (default `.`; `./cmd/server` when `main` lives there). `portEnv` as for
+  Node.js; a hard-coded port means the test cannot pick a free one: say so and stop. Go's HTTP
+  instrumentation reports the stable names by default, so `OTEL_SEMCONV_STABILITY_OPT_IN` is not
+  needed.
 - Python: `app` is the object the server runs, as `module:attribute` (`main:app`, what follows
   `uvicorn` or `gunicorn` in the start command), and `interface` is `asgi` (FastAPI, Starlette) or
   `wsgi` (Flask, Django's WSGI app). `bootstrap` is the generated bootstrap's module name
@@ -185,6 +199,7 @@ Run the test from the service's directory:
 ```
 node --test otel.test.cjs                 # Node.js
 python -m unittest test_otel              # Python, with the project's interpreter or virtualenv
+go test -run TestTelemetry .              # Go
 ```
 
 - **It passes:** go to Step 5.
@@ -228,4 +243,8 @@ Say these when they apply:
 - Python: the test must run in its own process (`python -m unittest test_otel`), because
   OpenTelemetry can be set up only once per process. In a pytest run where another test imported
   the app first, it fails with a message that says so.
+- Go: `go test ./...` runs it with the project's other tests; it builds the service, so a run
+  takes about as long as a build. The test imports `go.opentelemetry.io/proto/otlp` and
+  `google.golang.org/grpc` itself, so the next `go mod tidy` moves those two from the `// indirect`
+  block to the direct one; nothing else in `go.mod` changes.
 - After `/otel-enrich` adds or removes telemetry, re-run `/otel-test --force` so the test follows.
