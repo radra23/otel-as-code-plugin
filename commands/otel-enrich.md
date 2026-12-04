@@ -28,14 +28,15 @@ Because it edits hand-written code, three things hold every time:
    refuses unless the result still parses. Never make or adjust these edits with Edit/Write.
 
 The added code calls the plain OpenTelemetry API (no helper file), which does nothing when no SDK
-is loaded, so the code keeps working if the bootstrap is ever removed. Java's is one annotation,
-which does nothing without the Java agent.
+is loaded, so the code keeps working if the bootstrap is ever removed. Java's span is one
+annotation, which does nothing without the Java agent; a Java metric is API calls the agent
+bridges, and records nothing without it.
 
 All three work in **Node.js (`.js`, `.cjs`, `.mjs`, and TypeScript `.ts`, `.mts`, `.cts`)** and
 **Python**. **Go** (`.go`) has spans and business metrics; `--clients` refuses a Go file, and a
-`_test.go` file is refused (#321). **Java** (`.java`) has spans only, made by the OpenTelemetry Java
-agent that `/otel-instrument` sets up: business metrics and `--clients` refuse a Java file (the
-agent already traces the clients it supports). JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
+`_test.go` file is refused (#321). **Java** (`.java`) has spans, made by the OpenTelemetry Java
+agent that `/otel-instrument` sets up, and business metrics, which the agent exports; `--clients`
+refuses a Java file (the agent already traces the clients it supports). JSX (`.tsx`, `.jsx`) is refused. Not part of the command yet:
 business `dimension` attributes and a business span kind. Say so if asked, and do not improvise
 them.
 
@@ -214,6 +215,15 @@ handler); a function with neither is refused, so pick the function that has one.
 instrument is a `Float64` one and the value is passed as `float64(<value>)`, so any numeric
 expression works (`time.Since(start).Seconds()` for a duration in seconds).
 
+Java: `<line>` must be the first line (`--where before`) or the last line (`--where after`) of a
+statement of its own, directly in a block of the method: not a line inside a multi-line
+expression, not the body of an `if` without braces, not before a constructor's `super(...)`. The
+value may be any number (`int`, `long`, `double`, or a boxed one) in scope there: the counter
+without `--value` is a `LongCounter`, with one a `DoubleCounter`, and the histogram and gauge take
+a `double` (`Duration.between(start, Instant.now()).toNanos() / 1e9` for seconds). Only Java's
+parser checks the edit, nothing compiles it: a `--value` of the wrong type or out of scope shows
+up only when the user builds, so say that (the script prints a `note:`) and ask them to build.
+
 If you cannot tell where the event happens, ask the user. A metric in the wrong place is worse
 than an empty panel: it shows a number that means something else.
 
@@ -230,7 +240,11 @@ entry there. A histogram in seconds gets duration bucket boundaries (5 ms to 10 
 unit the SDK's default buckets apply and the script prints a `note:` saying so, which you pass on. Show its diff unchanged, then one sentence on what it counts or records and when:
 "This counts one `com.myorg.checkout.order_placed` each time checkout succeeds; a failed charge
 is not counted." On `REFUSED:`, report the reason; for *the middle of a statement*, *closes a
-block*, *would never run*, pick another line of the same handler and preview again.
+block*, *would never run*, *does not start (or end) a statement of its own*, pick another line of
+the same handler and preview again. Java, *top-level interface*: the instrument is a `private
+static final` field, which an interface can't have; offer a method of a class. Java, *closing brace
+... shares its line*: the class's last `}` has to be on its own line first, which is the user's
+edit.
 
 Line numbers move after every edit. Read the file again before previewing the next metric.
 
@@ -526,6 +540,31 @@ var otelOrderPlaced, _ = otelMeterOrders.Float64Counter("com.myorg.checkout.orde
 
 `go.opentelemetry.io/otel/metric` is a module of its own: the `dependency:` line names whichever
 of the two modules `go.mod` does not require.
+
+Java: the instrument is a `private static final` field just above the closing brace of the
+method's top-level class (a nested class's method uses its outer class's field), with every type
+named in full so the imports are untouched. There is no meter block: `GlobalOpenTelemetry.getMeter`
+returns the same meter for the same name.
+
+```java
+  public Order checkout(Cart cart) {
+    Order order = save(cart);
+    // otel-as-code: enrich begin metric-com-myorg-checkout-order-placed
+    otelOrderPlaced.add(1);
+    // otel-as-code: enrich end metric-com-myorg-checkout-order-placed
+    return order;
+  }
+  ...
+  // otel-as-code: enrich begin metric-com-myorg-checkout-order-placed
+  private static final io.opentelemetry.api.metrics.LongCounter otelOrderPlaced =
+      io.opentelemetry.api.GlobalOpenTelemetry.getMeter("checkout-api").counterBuilder("com.myorg.checkout.order_placed").setUnit("{order}").build();
+  // otel-as-code: enrich end metric-com-myorg-checkout-order-placed
+}
+```
+
+The `dependency:` line asks for `io.opentelemetry:opentelemetry-api` in compile scope (not
+`provided`: the app loads it, the agent does not supply it), at the version the agent is built on
+or older; a newer API than the agent's is not bridged. Pass the line on as printed.
 
 Two limits to state when they apply:
 - A Node.js function that is not `async` but returns a promise: the span ends when the function

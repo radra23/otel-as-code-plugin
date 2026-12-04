@@ -966,10 +966,12 @@ unset GOFLAGS GOPROXY GOTOOLCHAIN GOWORK
 fi
 
 # ================================================================== Java (#321)
-# tests/enrich/java-app, compiled and RUN with a driver against a stub of the @WithSpan annotation
-# (tests/enrich/java-stub: same name, target and retention), so no network. The span is the Java
-# agent's, so here the driver proves the code behaves the same and reads, by reflection, which
-# methods carry the annotation and with what name; tests/e2e/enrich.sh proves the agent's spans.
+# tests/enrich/java-app, compiled and RUN with a driver against stubs (tests/enrich/java-stub) of
+# the @WithSpan annotation (same name, target and retention) and of the metrics API a business
+# metric uses (same names and signatures; each call printed as a METRIC line), so no network. The
+# span is the Java agent's, so here the driver proves the code behaves the same and reads, by
+# reflection, which methods carry the annotation and with what name; tests/e2e/enrich.sh compiles
+# against the real artifacts and proves the agent's spans and metrics.
 # Needs a JDK 11+; in CI OTEL_AS_CODE_REQUIRE_JAVA=1 makes its absence a failure, elsewhere the
 # section is "not checked".
 JBIN="${JAVA_HOME:+$JAVA_HOME/bin/}"
@@ -1022,7 +1024,7 @@ JAVA
 # annotations it finds go to $TMPD/spans.txt.
 jrun() {
   (cd "$J" && rm -rf "$TMPD/jout" && "${JBIN}javac" -nowarn -d "$TMPD/jout" shop/*.java "$TMPD/Driver.java" \
-     "$ROOT"/tests/enrich/java-stub/io/opentelemetry/instrumentation/annotations/WithSpan.java >"$J/../javac.log" 2>&1 \
+     $(find "$ROOT/tests/enrich/java-stub" -name "*.java") >"$J/../javac.log" 2>&1 \
    && "${JBIN}java" -cp "$TMPD/jout" shop.Driver 2>"$J/../spans.txt")
 }
 jfresh
@@ -1081,8 +1083,6 @@ refused "java: a method that shares its line with other code is refused" "$J" "o
   span --root "$J" --file $JO --function two --span-name x --tracer-name t
 refused "java: --client is refused for Java" "$J" "not supported for Java" \
   span --root "$J" --file $JO --function one --span-name x --tracer-name t --client redis
-refused "java: business metrics are refused for Java (not supported yet)" "$J" "not supported for Java yet" \
-  metric --root "$J" --file $JO --context tests/enrich/context.json --meter-name m --function checkout --at 15 --where before --name com.example.checkout.order_placed
 printf 'package shop;\nclass Broken { void x() { int a = ; } }\n' > "$J/shop/Broken.java"
 refused "java: a file that does not parse is refused" "$J" "does not parse" \
   span --root "$J" --file shop/Broken.java --function x --span-name x --tracer-name t
@@ -1098,6 +1098,120 @@ check "java: a CRLF file gets CRLF lines" \
 # removal
 enrich remove --root "$J" >/dev/null
 check "java: remove restores Orders.java byte for byte" 'cmp -s $JSRC "$J/$JO"'
+
+# business metrics, next to a span: a static final field above the top-level class's closing
+# brace, one call at the site
+jmet() { enrich metric --root "$J" --file $JO --context "$CTX" --meter-name enrich-java-orders "$@"; }
+jline() { grep -n -F -- "$1" "$J/$JO" | head -1 | cut -d: -f1; }
+JRET='return Map.of("cartId"'
+enrich span --root "$J" --file $JO --function checkout --span-name orders.checkout --tracer-name t >/dev/null
+cp "$J/$JO" "$TMPD/Orders.span.java"
+out=$(jmet --function checkout --at "$(jline "$JRET")" --where before --name com.example.checkout.order_placed --dry-run); rc=$?
+check "java: a metric --dry-run prints the diff, exits 1, says it was parsed and not compiled, writes nothing" \
+  '[ "$rc" -eq 1 ] && echo "$out" | grep -qF "+    otelOrderPlaced.add(1);" && echo "$out" | grep -q "^note: the edit was checked by the Java parser only, not compiled" \
+   && cmp -s "$TMPD/Orders.span.java" "$J/$JO"'
+check "java: with no build file, the note asks for opentelemetry-api in compile scope, at the agent's API version or older" \
+  'echo "$out" | grep -qF "dependency: no pom.xml or build.gradle found; put io.opentelemetry:opentelemetry-api (1.68.0 or older" \
+   && echo "$out" | grep -qF "compile scope, not provided"'
+printf '<project><dependencies><dependency><artifactId>opentelemetry-instrumentation-annotations</artifactId></dependency><dependency><artifactId>opentelemetry-api-incubator</artifactId></dependency></dependencies></project>\n' > "$J/pom.xml"
+check "java: a pom.xml with the annotations and the incubator but not the API gets the note" \
+  'echo "$(jmet --function checkout --at "$(jline "$JRET")" --where before --name com.example.checkout.order_placed --dry-run)" | grep -qF "dependency: add io.opentelemetry:opentelemetry-api (1.68.0 or older"'
+printf 'dependencies {\n  implementation("io.opentelemetry:opentelemetry-api:1.68.0")\n}\n' > "$J/build.gradle"
+rm -f "$J/pom.xml"
+check "java: no metric dependency note when build.gradle has opentelemetry-api" \
+  '! echo "$(jmet --function checkout --at "$(jline "$JRET")" --where before --name com.example.checkout.order_placed --dry-run)" | grep -q "^dependency:"'
+rm -f "$J/build.gradle"
+out=$(jmet --function checkout --at "$(jline "$JRET")" --where before --name com.example.checkout.order_placed); rc=$?
+check "java: a confirmed counter applies before the return (exit 0)" '[ "$rc" -eq 0 ] && echo "$out" | grep -q "^OK: emits counter"'
+check "java: the metric edit is insert-only" 'insert_only "$TMPD/Orders.span.java" "$J/$JO"'
+check "java: the counter is a LongCounter field with the cache's unit, in full names, above the class's closing brace" \
+  'tail -5 "$J/$JO" | tr -d " " | paste -sd "|" - | grep -qxF "//otel-as-code:enrichbeginmetric-com-example-checkout-order-placed|privatestaticfinalio.opentelemetry.api.metrics.LongCounterotelOrderPlaced=|io.opentelemetry.api.GlobalOpenTelemetry.getMeter(\"enrich-java-orders\").counterBuilder(\"com.example.checkout.order_placed\").setUnit(\"{order}\").build();|//otel-as-code:enrichendmetric-com-example-checkout-order-placed|}"'
+jmet --function checkout --at "$(jline "$JRET")" --where before --name com.example.checkout.payment_duration --value 'lines.size() / 1000.0' >/dev/null
+check "java: a histogram in seconds gets the 14 boundaries as doubles (a List<Double>)" \
+  'grep -qF ".histogramBuilder(\"com.example.checkout.payment_duration\").setUnit(\"s\").setExplicitBucketBoundariesAdvice(java.util.Arrays.asList(0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0)).build();" "$J/$JO"'
+check "java: a gauge in a nested class's method applies; its field still goes in the top-level class" \
+  'jmet --function Pricing.total --at "$(jline "return sum;")" --where before --name com.example.checkout.cart_lines --value "lines.size()" >/dev/null \
+   && grep -qxF "      otelCartLines.set(lines.size());" "$J/$JO" && [ "$(grep -c "private static final io.opentelemetry" "$J/$JO")" = 3 ]'
+check "java: a counter with --value is a DoubleCounter, placed --where after a statement" \
+  'jmet --function checkout --at "$(jline "List<String> lines = loadLines")" --where after --name com.example.inventory.reservations --value "lines.size()" >/dev/null \
+   && grep -qF "io.opentelemetry.api.metrics.DoubleCounter otelReservations =" "$J/$JO" && grep -qF ".ofDoubles().setUnit(\"{reservation}\").build();" "$J/$JO" \
+   && [ "$(grep -A1 "List<String> lines = loadLines" "$J/$JO" | tail -1 | tr -d " ")" = "//otel-as-code:enrichbeginmetric-com-example-inventory-reservations" ]'
+metric_out=$(jrun) || metric_out="BUILD FAILED"
+check "java: with a span and four metrics, the code compiles and behaves the same" '[ "$metric_out" = "$before_out" ]'
+calls=$(grep "^METRIC" "$TMPD/spans.txt" | paste -sd "|" -)
+check "java: the instruments are made once each, with the cache's units and the meter name" \
+  'echo "|$calls|" | grep -qF "|METRIC new counter LongCounter com.example.checkout.order_placed meter=enrich-java-orders unit={order}|" \
+   && echo "|$calls|" | grep -qF "|METRIC new histogram DoubleHistogram com.example.checkout.payment_duration meter=enrich-java-orders unit=s bounds=14|" \
+   && echo "|$calls|" | grep -qF "|METRIC new gauge DoubleGauge com.example.checkout.cart_lines meter=enrich-java-orders unit=|" \
+   && echo "|$calls|" | grep -qF "|METRIC new counter DoubleCounter com.example.inventory.reservations meter=enrich-java-orders unit={reservation}|" \
+   && [ "$(echo "$calls" | tr "|" "\n" | grep -c "^METRIC new ")" = 4 ]'
+check "java: each records what it should, once, and only on the successful checkout" \
+  '[ "$(echo "$calls" | tr "|" "\n" | grep -v "^METRIC new " | sort | paste -sd "|" -)" = "METRIC add com.example.checkout.order_placed 1|METRIC add com.example.inventory.reservations 2.0|METRIC record com.example.checkout.payment_duration 0.002|METRIC set com.example.checkout.cart_lines 2.0" ]'
+check "java: the span is still there" 'grep -qx "Orders.checkout/1=orders.checkout" "$TMPD/spans.txt"'
+
+# metric refusals (reserved_quantity is not emitted yet, so each reaches its own check): nothing written
+jref() { refused "$1" "$J" "$2" metric --root "$J" --file "${JF:-$JO}" --context "$CTX" --meter-name m "${@:3}"; }
+jref "java: a line after a return is refused" "would never run" \
+  --function describe --line "$(jline "static String describe(String cartId, int n)")" --at "$(jline 'return describe(cartId) + " x"')" --where after --name com.example.inventory.reserved_quantity --value 1
+jref "java: the method's declaration line is not a statement and is refused" "does not start a statement" \
+  --function loadLines --at "$(jline "static List<String> loadLines")" --where before --name com.example.inventory.reserved_quantity --value 1
+jref "java: a line inside a multi-line statement is refused" "does not start a statement .*inside one" \
+  --function describe --line "$(jline "static String describe(String cartId) {")" --at "$(jline 'cart %s')" --where before --name com.example.inventory.reserved_quantity --value 1
+jref "java: a --value that is not one Java expression is refused" "not one Java expression" \
+  --function checkout --at "$(jline "$JRET")" --where before --name com.example.inventory.reserved_quantity --value '1); evil('
+jref "java: a metric the file already emits is refused" "already emits" \
+  --function checkout --at "$(jline "$JRET")" --where before --name com.example.checkout.payment_duration --value 1
+cat > "$J/shop/Shapes.java" <<'JAVA'
+package shop;
+
+interface Shapes {
+  default int area() {
+    int a = 1;
+    return a;
+  }
+}
+
+class Square extends Base {
+  Square() {
+    super(2);
+    int b = 1;
+  } }
+
+class Base {
+  Base(int n) {}
+
+  int sign(int n) {
+    if (n < 0)
+      return -1;
+    return 1;
+  }
+}
+JAVA
+JF=shop/Shapes.java jref "java: a method in a top-level interface is refused" "top-level interface" \
+  --function area --at 5 --where before --name com.example.checkout.order_placed
+JF=shop/Shapes.java jref "java: the body of an unbraced if is not a statement of a block and is refused" "does not start a statement" \
+  --function sign --at 21 --where before --name com.example.checkout.order_placed
+JF=shop/Shapes.java jref "java: a top-level class whose closing brace shares its line is refused" "shares its line" \
+  --function Square.Square --at 13 --where before --name com.example.checkout.order_placed
+python3 -c 'import sys; p = sys.argv[1]; t = open(p).read(); open(p, "w").write(t.replace("  } }\n", "  }\n}\n"))' "$J/shop/Shapes.java"
+JF=shop/Shapes.java jref "java: before a constructor's super(...) call is refused" "super(...) or this(...) call" \
+  --function Square.Square --at 12 --where before --name com.example.checkout.order_placed
+check "java: after a constructor's super(...) call applies" \
+  'enrich metric --root "$J" --file shop/Shapes.java --context "$CTX" --meter-name m --function Square.Square --at 12 --where after --name com.example.checkout.order_placed >/dev/null \
+   && [ "$(sed -n 13p "$J/shop/Shapes.java" | tr -d " ")" = "//otel-as-code:enrichbeginmetric-com-example-checkout-order-placed" ]'
+enrich remove --root "$J" --file shop/Shapes.java >/dev/null; rm -f "$J/shop/Shapes.java"
+
+# removal
+cp "$J/$JO" "$TMPD/Orders.metrics.java"
+python3 -c 'import sys; p = sys.argv[1]; t = open(p).read(); i = t.rindex("\n}"); open(p, "w").write(t[:i + 1] + "  static void useIt() { otelCartLines.set(0); }\n" + t[i + 1:])' "$J/$JO"
+refused "java: remove refuses while a line of yours still uses the instrument field" "$J" "still uses \`otelCartLines\`" \
+  remove --root "$J" --file $JO
+cp "$TMPD/Orders.metrics.java" "$J/$JO"
+enrich remove --root "$J" --id metric-com-example-checkout-order-placed >/dev/null
+check "java: removing one metric removes both of its blocks and keeps the others" \
+  '! grep -q "otelOrderPlaced\|order-placed" "$J/$JO" && grep -q "otelCartLines.set" "$J/$JO" && grep -q "WithSpan" "$J/$JO"'
+enrich remove --root "$J" >/dev/null
+check "java: remove restores Orders.java byte for byte after a span and metrics" 'cmp -s $JSRC "$J/$JO"'
 fi
 
 echo
