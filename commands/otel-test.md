@@ -226,6 +226,9 @@ mvn test -Dtest=OtelTelemetryTest         # Java (Maven)
 gradle test --tests OtelTelemetryTest     # Java (Gradle; ./gradlew when the project has the wrapper)
 ```
 
+Gradle prints only "There were failing tests" on the console: read the failure's message from
+`build/test-results/test/TEST-*OtelTelemetryTest.xml`. Maven prints it.
+
 Java: the agent jar must be at `agentJar` first. If it is not, download it with the curl line from
 `/otel-instrument`'s summary (ask first: it is a download into the user's project) or set
 `OTEL_TEST_JAVA_AGENT` to a copy elsewhere. A missing agent fails the test, it never skips it.
