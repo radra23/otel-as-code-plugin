@@ -42,10 +42,10 @@ OTEL_BOOTSTRAP_FIXED_NAMES=(otel-java.env OpenTelemetry.cs)
 OTEL_COLLECTOR_FIXED_NAMES=(otelcol-agent.yaml otelcol-gateway.yaml)
 OTEL_LOCAL_STACK_FIXED_NAMES=(otel-local.compose.yaml otel-local.env)
 # The telemetry test /otel-test writes into a service's directory (scripts/telemetry_test.py owns
-# the two names). It is per service like a bootstrap, and /otel-uninstrument removes it with the
+# the names). It is per service like a bootstrap, and /otel-uninstrument removes it with the
 # bootstrap, but it is NOT a bootstrap: it gets its own accessor (otel_test_globs) so that
 # /otel-instrument's "is there a bootstrap already?" scan never mistakes a test for one.
-OTEL_TEST_FIXED_NAMES=(otel.test.cjs test_otel.py otel_test.go)
+OTEL_TEST_FIXED_NAMES=(otel.test.cjs test_otel.py otel_test.go OtelTelemetryTest.java)
 OTEL_FIXED_NAMES=("${OTEL_BOOTSTRAP_FIXED_NAMES[@]}" "${OTEL_COLLECTOR_FIXED_NAMES[@]}" "${OTEL_LOCAL_STACK_FIXED_NAMES[@]}" "${OTEL_TEST_FIXED_NAMES[@]}")
 
 # otel_is_generated_basename <basename> — true when the basename is one this plugin
