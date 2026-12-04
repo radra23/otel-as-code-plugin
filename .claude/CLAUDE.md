@@ -81,7 +81,8 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   one place the plugin edits its own generated bootstrap after writing it, as a marked block at the
   end of the file; `/otel-instrument` drops that block on a regeneration and says so.
   `tests/e2e/enrich-clients.sh` counts client spans on the console exporter; only Redis, Postgres (psycopg, psycopg2, asyncpg, aiopg) and MySQL (PyMySQL, mysql-connector-python, mysqlclient, which CI also builds against `libmysqlclient-dev`) need a server (CI service containers, required there by `OTEL_AS_CODE_REQUIRE_REDIS=1`, `OTEL_AS_CODE_REQUIRE_POSTGRES=1` and `OTEL_AS_CODE_REQUIRE_MYSQL=1`, "not checked" elsewhere).
-- `/otel-test` writes a telemetry test into the user's service (`otel.test.cjs`, `test_otel.py`, `otel_test.go`;
+- `/otel-test` writes a telemetry test into the user's service (`otel.test.cjs`, `test_otel.py`, `otel_test.go`,
+  `OtelTelemetryTest.java` under `src/test/java/<main class's package>`;
   the names live in `hooks/otel-paths.sh` as `otel_test_globs`, apart from the bootstrap names so
   `/otel-instrument` never mistakes a test for a bootstrap). `scripts/telemetry_test.py` renders it
   from a spec and checks every spec value before it reaches the generated code; the command never
@@ -96,7 +97,15 @@ agent, or hook — the `validate-codex-bridge` CI job checks the skill reference
   `google.golang.org/grpc`, already in the service's `go.sum` through the exporters); it waits with
   short export intervals instead of relying on a flush at exit (a Go service only flushes on
   SIGTERM through the printed `ShutdownOnSignal(shutdown)` line, #414, and the test should not
-  depend on the user having pasted it). A
+  depend on the user having pasted it). Java (#321) is a JUnit 5 test the user's own `mvn test` /
+  `gradle test` runs: the agent attaches only at JVM start, so it starts `mainClass` in a JVM of its
+  own under `-javaagent`, with the classpath the build gave the test MINUS the test's own classes
+  and resources (they would shadow the service's: a test `application.properties` moved a Spring
+  route in the e2e). No receiver: `OTEL_*_EXPORTER=logging-otlp` makes the agent write OTLP JSON
+  lines, and the agent's own log goes to a file of its own through its shaded slf4j-simple's
+  `logFile` property (an internal of the agent, so the e2e at the pinned agent is what proves it;
+  the test also reads the service's stderr). Plain Java 8 in the file (HTTP over a socket, a small
+  JSON reader), since the agent supports Java 8; a missing agent jar fails the test, never skips it. A
   change to any template is proven in `tests/e2e/telemetry-test.sh`, which runs the generated
   tests on real apps and requires them to FAIL, naming the gap, when instrumentation is removed.
   FastAPI 0.142.0 and later makes its own request span whenever a provider is registered, so

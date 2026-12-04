@@ -1,0 +1,20 @@
+// tests/enrich/java-app as a Gradle build, for tests/e2e/telemetry-test.sh (versions filled in
+// there, as in pom.xml).
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'io.opentelemetry.instrumentation:opentelemetry-instrumentation-annotations:@AGENT_VERSION@'
+    implementation 'io.opentelemetry:opentelemetry-api:@API_VERSION@'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+}

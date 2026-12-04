@@ -2,7 +2,8 @@
 # tests/telemetry-test.test.sh: offline tests of scripts/telemetry_test.py, which renders
 # /otel-test's telemetry test from a spec. The rendered files are compared with the goldens and
 # parsed; every value that reaches the generated code is shown to be checked first. No network
-# (tests/e2e/telemetry-test.sh RUNS the generated tests against real apps). Needs node.
+# (tests/e2e/telemetry-test.sh RUNS the generated tests against real apps). Needs node; javac
+# (JDK 9+) compiles the Java golden when present.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 source tests/hooks/lib/prose.sh   # prose / flat: phrases match across line breaks (#259)
@@ -110,7 +111,7 @@ check "node: a notCovered entry cannot break out of its comment line" \
 rm "$N/otel.test.cjs"
 
 # ================================================================== refusals
-refused "spec: an unsupported language is refused" "$N" "$NSPEC" 's["language"] = "ruby"' "nodejs, python or go"
+refused "spec: an unsupported language is refused" "$N" "$NSPEC" 's["language"] = "ruby"' "nodejs, python, go or java"
 refused "spec: a start argument with shell characters is refused" "$N" "$NSPEC" 's["start"] = ["index.js; rm -rf /"]' "list of arguments"
 refused "spec: a start script that does not exist is refused" "$N" "$NSPEC" 's["start"] = ["-r", "./tracing.js", "nope.js"]; del s["startScript"]' "script that exists"
 refused "spec: startScript must match the package.json script" "$N" "$NSPEC" 's["start"] = ["index.js"]' "make .start. match it"
@@ -263,6 +264,96 @@ mkdir -p "$TMPD/twopkg"; printf 'package a\n' > "$TMPD/twopkg/a.go"; printf 'pac
 refused "go: a directory whose files declare two packages is refused" "$TMPD/twopkg" "$GSPEC" 'pass' "more than one package"
 refused "go: a port variable that is not a name is refused" "$G" "$GSPEC" 's["portEnv"] = "PORT x"' "environment variable name"
 check "no placeholder is left unfilled in the Go golden" '! grep -nE "__[A-Z_]+__" "$GG"'
+
+# ================================================================== Java (#321)
+J="$TMPD/java"; JSPEC=tests/telemetry-test/java.spec.json; JG=tests/snapshots/telemetry-test/OtelTelemetryTest.java
+JT=src/test/java/shop/OtelTelemetryTest.java
+mkdir -p "$J/src/main/java"; cp -R tests/enrich/java-app/shop "$J/src/main/java/"
+cp tests/telemetry-test/java/pom.xml "$J/"
+out=$(tt render --root "$J" --spec "$JSPEC"); rc=$?
+check "java: render writes the test under src/test/java, in the main class's package, and says what it asserts" \
+  '[ "$rc" -eq 0 ] && echo "$out" | grep -qx "OK: wrote $JT (4 span(s), 1 metric(s) asserted, plus the request.s duration metric)"'
+check "java: the rendered file equals the golden" 'cmp -s "$J/$JT" "$JG"'
+check "java: the test declares the main class's package" 'grep -qx "package shop;" "$JG"'
+check "java: the header says what it protects, how it works (the agent, its log, no backend) and how to run it" \
+  'grep -q "^// What this protects: GET /checkout?cart=c1" "$JG" && grep -qF "under the OpenTelemetry Java agent" "$JG" \
+   && grep -qF "export as OTLP JSON to a log file this test reads" "$JG" \
+   && grep -qxF "// Run it: mvn test -Dtest=OtelTelemetryTest   or   gradle test --tests OtelTelemetryTest" "$JG"'
+check "java: the expected values are the spec's, as Java literals" \
+  'grep -qxF "    static final String MAIN_CLASS = \"shop.App\";" "$JG" && grep -qxF "    static final String PORT_ENV = \"PORT\";" "$JG" \
+   && grep -qxF "    static final String[][] FIXED_ENV = {{\"APP_MODE\", \"test\"}};" "$JG" \
+   && grep -qxF "    static final String PATH = \"/checkout?cart=c1\";" "$JG" && grep -qxF "    static final String JSON_BODY = \"\";" "$JG" \
+   && grep -qxF "    static final List<String> SPANS = Arrays.<String>asList(\"orders.checkout\", \"orders.loadLines\", \"orders.total\");" "$JG" \
+   && grep -qxF "    static final List<String> METRICS = Arrays.<String>asList(\"com.example.checkout.order_placed\");" "$JG" \
+   && grep -qxF "    static final String REQUEST_METRIC = \"http.server.request.duration\";" "$JG"'
+check "java: the agent writes OTLP JSON to a log of its own; the service gets short export intervals" \
+  'grep -qF "cmd.add(\"-Dio.opentelemetry.javaagent.slf4j.simpleLogger.logFile=\" + agentLog.getPath());" "$JG" \
+   && grep -qF "env.put(\"OTEL_TRACES_EXPORTER\", \"logging-otlp\");" "$JG" && grep -qF "env.put(\"OTEL_METRICS_EXPORTER\", \"logging-otlp\");" "$JG" \
+   && grep -qF "env.put(\"OTEL_BSP_SCHEDULE_DELAY\", \"200\");" "$JG" && grep -qF "env.put(\"OTEL_METRIC_EXPORT_INTERVAL\", \"500\");" "$JG"'
+check "java: no OTEL_ variable or JVM option variable of the developer's shell reaches the service" \
+  'grep -qF "if (k.startsWith(\"OTEL_\") || k.equals(\"JAVA_TOOL_OPTIONS\") || k.equals(\"JDK_JAVA_OPTIONS\")" "$JG"'
+check "java: the service's classpath leaves out the test's own classes and resources" \
+  'grep -qF "System.getProperty(\"surefire.test.class.path\")" "$JG" && grep -qF "skip.add(self.getAbsoluteFile());" "$JG" \
+   && grep -qF "skip.add(new File(new File(build, \"resources\"), \"test\").getAbsoluteFile());" "$JG"'
+check "java: a missing agent fails the test with where to put it (not a skip)" \
+  'grep -qF "Assertions.fail(\"The OpenTelemetry Java agent is not at \" + agent" "$JG" && ! grep -q "Assumptions\|@Disabled" "$JG"'
+check "no placeholder is left unfilled in the Java golden" '! grep -nE "__[A-Z_]+__" "$JG"'
+if command -v javac >/dev/null 2>&1; then
+  mkdir -p "$TMPD/jout"
+  check "java: the golden compiles warning-free for Java 8 (the agent's floor) against JUnit's signatures" \
+    'javac -Xlint:all,-options -Werror --release 8 -d "$TMPD/jout" $(find tests/telemetry-test/junit-stub -name "*.java") "$JG" 2>"$TMPD/javac.err" \
+     || { cat "$TMPD/javac.err"; false; }'
+else
+  echo "NOT CHECKED: java: javac is not installed (the e2e job compiles and runs the generated test)"
+fi
+check "java: a second render with nothing changed is a no-op" 'tt render --root "$J" --spec "$JSPEC" | grep -q "already up to date"'
+check "path: prints where the Java test goes" '[ "$(tt path --root "$J" --spec "$JSPEC")" = "$JT" ]'
+rm -rf "$J/src/test"
+mkdir -p "$TMPD/jdefault/src/main/java"; printf 'public class App {}\n' > "$TMPD/jdefault/src/main/java/App.java"; cp "$J/pom.xml" "$TMPD/jdefault/"
+spec_with "$JSPEC" 's["mainClass"] = "App"' | tt render --root "$TMPD/jdefault" --spec - >/dev/null
+check "java: a main class in the default package gets a test with no package line, in src/test/java" \
+  '[ -f "$TMPD/jdefault/src/test/java/OtelTelemetryTest.java" ] && ! grep -q "^package " "$TMPD/jdefault/src/test/java/OtelTelemetryTest.java"'
+spec_with "$JSPEC" "s['request']['method'] = 'POST'; $tricky" | tt render --root "$J" --spec - >/dev/null
+check "java: a request body full of quotes is one Java string literal, and round-trips as data" \
+  'python3 - "$J/$JT" <<PY
+import json, re, sys
+src = open(sys.argv[1]).read()
+lit = re.search(r"^    static final String JSON_BODY = (\".*\");$", src, re.M).group(1)
+body = json.loads(json.loads(lit))
+sys.exit(0 if body["n"] is None and body["ok"] is True and "process.exit" in body["note"] else 1)
+PY'
+rm -rf "$J/src/test"
+spec_with "$JSPEC" 's["notCovered"] = [{"name": "x", "reason": "line one\nSystem.exit(1);"}]' | tt render --root "$J" --spec - >/dev/null
+check "java: a notCovered entry cannot break out of its comment line" \
+  '! grep -q "^System.exit" "$J/$JT" && grep -qxF "//   - x: line one System.exit(1);" "$J/$JT"'
+rm -rf "$J/src/test"
+spec_with "$JSPEC" 's["request"]["method"] = "POST"; s["request"]["json"] = {"a": "__SPANS__ __MAIN_CLASS__"}' | tt render --root "$J" --spec - >/dev/null
+check "java: placeholder-shaped text in the request body is left as it is" 'grep -qF "__SPANS__ __MAIN_CLASS__" "$J/$JT"'
+rm -rf "$J/src/test"
+out=$(spec_with "$JSPEC" 's["requestMetric"] = False' | tt render --root "$J" --spec - --dry-run 2>&1)
+check "request metric: turned off, the java test checks nothing for it and says so" \
+  'echo "$out" | grep -qxF "+    static final String REQUEST_METRIC = \"\";" && echo "$out" | grep -q "^+// Not checked: the request.s duration metric"'
+refused "java: a start command is refused (the test starts mainClass itself)" "$J" "$JSPEC" 's["start"] = ["-jar", "app.jar"]' "not used for Java"
+refused "java: a Go mainPackage is refused" "$J" "$JSPEC" 's["mainPackage"] = "."' "not used for Java"
+refused "java: a mainClass that is not a Java name is refused" "$J" "$JSPEC" 's["mainClass"] = "shop.App; rm"' "fully qualified name"
+refused "java: a mainClass with no source under src/main/java is refused" "$J" "$JSPEC" 's["mainClass"] = "shop.Missing"' "not a class under"
+refused "java: portEnv is required (Spring Boot reads SERVER_PORT, not PORT)" "$J" "$JSPEC" 'del s["portEnv"]' "SERVER_PORT for Spring Boot"
+refused "java: an absolute agentJar is refused" "$J" "$JSPEC" 's["agentJar"] = "/opt/agent.jar"' "agentJar"
+refused "java: an agentJar with .. inside the path is refused" "$J" "$JSPEC" 's["agentJar"] = "lib/../../x.jar"' "agentJar"
+refused "java: an agentJar that is not a .jar is refused" "$J" "$JSPEC" 's["agentJar"] = "agent.sh"' "agentJar"
+refused "java: mainClass on a Python spec is refused" "$P" "$PSPEC" 's["mainClass"] = "shop.App"' "Java services only"
+mkdir -p "$TMPD/jnobuild/src/main/java/shop"; cp tests/enrich/java-app/shop/App.java "$TMPD/jnobuild/src/main/java/shop/"
+refused "java: a service root with no Maven or Gradle build is refused" "$TMPD/jnobuild" "$JSPEC" 'pass' "no pom.xml, build.gradle"
+printf '<project><dependencies><dependency><artifactId>junit</artifactId><version>4.13.2</version></dependency></dependencies></project>\n' > "$TMPD/jnobuild/pom.xml"
+refused "java: a build without JUnit 5 (JUnit 4 only) is refused, saying what to add" "$TMPD/jnobuild" "$JSPEC" 'pass' "add org.junit.jupiter:junit-jupiter"
+rm "$TMPD/jnobuild/pom.xml"; printf 'dependencies {\n  testImplementation "org.springframework.boot:spring-boot-starter-test"\n}\n' > "$TMPD/jnobuild/build.gradle"
+check "java: a Gradle build with spring-boot-starter-test is accepted" \
+  'tt render --root "$TMPD/jnobuild" --spec "$JSPEC" >/dev/null && [ -f "$TMPD/jnobuild/$JT" ]'
+mkdir -p "$TMPD/jlink/src/main/java"; cp -R tests/enrich/java-app/shop "$TMPD/jlink/src/main/java/"; cp "$J/pom.xml" "$TMPD/jlink/"
+mkdir -p "$TMPD/jlink-elsewhere"; ln -s "$TMPD/jlink-elsewhere" "$TMPD/jlink/src/test"
+msg=$(tt render --root "$TMPD/jlink" --spec "$JSPEC" 2>&1); rc=$?
+check "java: a symbolic link on the way to the test is not written through" \
+  '[ "$rc" -eq 2 ] && echo "$msg" | grep -q "src/test is a symbolic link" && [ -z "$(ls -A "$TMPD/jlink-elsewhere")" ]'
 
 snap "$N"
 msg=$(printf '{not json' | tt render --root "$N" --spec - 2>&1); rc=$?

@@ -29,11 +29,17 @@ It needs no backend and sends nothing off the machine:
   `go.opentelemetry.io/proto/otlp` and `google.golang.org/grpc`, which the generated bootstrap's
   gRPC exporters already bring into `go.mod`. It waits for the telemetry while the service runs
   (short export intervals), so it does not depend on a flush when the service stops.
+- **Java** (`src/test/java/<package>/OtelTelemetryTest.java`, JUnit 5, run by `mvn test` or
+  `gradle test`, no new dependency): starts the service's main class under the OpenTelemetry Java
+  agent, on a free port, with the classpath the build gave the test minus the test's own classes
+  and resources. The agent's `logging-otlp` exporters write what it would export as OTLP JSON to a
+  log file the test reads, so there is no receiver and no protobuf. The agent attaches only when a
+  JVM starts, which is why the service runs in its own JVM and not in the test's.
 
 The file is rendered by `scripts/telemetry_test.py` from a small spec. Never write or adjust the
 test with Write/Edit: build the spec, and let the script write the file.
 
-Other languages (Java, .NET, Ruby, Rust, PHP) are not supported yet. Say so if asked, and do not
+Other languages (.NET, Ruby, Rust, PHP) are not supported yet. Say so if asked, and do not
 hand-write a test for them.
 
 ## Flags
@@ -49,11 +55,11 @@ Load `.claude/otel-context.json` as `/otel-instrument` Step 1 does (freshness ru
 `/otel-init` Step 1; a stale or absent cache is refreshed as a merge, never a replace), and select
 the service.
 
-- Its `language` must be `nodejs`, `python` or `go`, and its `runtime` must not be `browser`.
-  Otherwise stop: "/otel-test supports Node.js, Python and Go services today."
+- Its `language` must be `nodejs`, `python`, `go` or `java`, and its `runtime` must not be `browser`.
+  Otherwise stop: "/otel-test supports Node.js, Python, Go and Java services today."
 - It must already have its bootstrap (`service.existingOtel.bootstrapFiles`, else the
   `otel_bootstrap_globs` names under its `rootDir`). If not, stop and point at `/otel-instrument`:
-  there is no telemetry to protect yet.
+  there is no telemetry to protect yet. For Java that is `otel-java.env`.
 - **Say what this stack cannot do before asking for a route.** For a Next.js service (a `next`
   dependency in its `package.json`), tell the user, in one short message, before Step 2:
   - the test starts the service with a plain `node <entry>` command, so it needs a built entry.
@@ -78,9 +84,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/py.sh" "${CLAUDE_PLUGIN_ROOT}/scripts/enrich
 
 - Each id under the service's `rootDir` that is not `otel-tracer`, `otel-meter`, `metric-*` or
   `client-*` is a span `/otel-enrich` added. Its span name is in the block: read it from the file
-  (`startActiveSpan('<name>'`, `start_as_current_span("<name>"`), never guess it from the id.
+  (`startActiveSpan('<name>'`, `start_as_current_span("<name>"`, Java's `@WithSpan("<name>")`),
+  never guess it from the id.
 - Each `metric-*` id is a business metric; its name is in the `create_counter(...)` /
-  `createCounter(...)` line of the block.
+  `createCounter(...)` line of the block (Java: `counterBuilder("<name>")`, `histogramBuilder`,
+  `gaugeBuilder`).
 
 A service with no enrichment still gets a test: it asserts the request's own span.
 
@@ -117,13 +125,14 @@ the route: `POST /checkout`, `GET /items/:id` (Express), `GET /items/{item_id}` 
 `GET /items/<int:item_id>` (Flask), `GET /api/items/[id]` and the catch-all
 `GET /api/auth/[...nextauth]` (Next.js), `GET /items/{id}` (Go's `net/http` mux pattern, under
 otelhttp; a path without a pattern, such as one a router outside the standard mux handles, is the
-bare method, `GET`). If you are not sure, Step 4 tells you: the failure lists the spans that did
+bare method, `GET`), `GET /items/{id}` (Spring MVC's mapping, under the Java agent; a JDK
+`HttpServer` context is its path, `GET /checkout`). If you are not sure, Step 4 tells you: the failure lists the spans that did
 arrive.
 
 **What the service needs before it answers.** A service that reads secrets or base URLs at start
 (an auth secret, a trusted-host flag, a public URL) answers nothing without them, and a test that
 leans on the developer's own shell passes on one machine and fails in CI. Put fixed, test-only
-values in the spec's `env` (`{"AUTH_SECRET": "test-only-secret"}`): the Node.js and Go tests give
+values in the spec's `env` (`{"AUTH_SECRET": "test-only-secret"}`): the Node.js, Go and Java tests give
 them to the service they start, and the Python test sets them before it imports the app. They are written
 into the test file in plain text, so they are dummy values and never a real secret. `OTEL_*`
 variables and the port variable are the test's own and are refused. Tell the user which variables
@@ -158,6 +167,19 @@ this service, and the test then says in its header that it is not checked.
   Node.js; a hard-coded port means the test cannot pick a free one: say so and stop. Go's HTTP
   instrumentation reports the stable names by default, so `OTEL_SEMCONV_STABILITY_OPT_IN` is not
   needed.
+- Java: `serviceRoot` is the directory of the service's Maven or Gradle build (its `pom.xml` or
+  `build.gradle`). The build must run JUnit 5 tests: `junit-jupiter` in the test scope, or
+  `spring-boot-starter-test`, which brings it (Gradle also needs `useJUnitPlatform()`). If it does
+  not, say what to add and stop; do not add it yourself. `mainClass` is the class with the
+  service's `main` method (`com.example.shop.ShopApplication`); its source must be under
+  `src/main/java`, and the test goes in the same package under `src/test/java`. `portEnv` is
+  required: `SERVER_PORT` for Spring Boot, otherwise the variable the code reads; a hard-coded port
+  means the test cannot pick a free one: say so and stop. `agentJar` is the agent jar's path
+  relative to `serviceRoot` (default `opentelemetry-javaagent.jar`, where `/otel-instrument`'s
+  summary downloads it). The test does not run the build: the build runs the test, after compiling
+  the service. A service that only starts from a packaged or repackaged jar, or by a framework's
+  own launcher (Quarkus), cannot be started this way: say so and stop. The Java agent reports the
+  stable HTTP names, so `OTEL_SEMCONV_STABILITY_OPT_IN` is not needed.
 - Python: `app` is the object the server runs, as `module:attribute` (`main:app`, what follows
   `uvicorn` or `gunicorn` in the start command), and `interface` is `asgi` (FastAPI, Starlette) or
   `wsgi` (Flask, Django's WSGI app). `bootstrap` is the generated bootstrap's module name
@@ -200,7 +222,16 @@ Run the test from the service's directory:
 node --test otel.test.cjs                 # Node.js
 python -m unittest test_otel              # Python, with the project's interpreter or virtualenv
 go test -run TestTelemetry .              # Go
+mvn test -Dtest=OtelTelemetryTest         # Java (Maven)
+gradle test --tests OtelTelemetryTest     # Java (Gradle; ./gradlew when the project has the wrapper)
 ```
+
+Gradle prints only "There were failing tests" on the console: read the failure's message from
+`build/test-results/test/TEST-*OtelTelemetryTest.xml`. Maven prints it.
+
+Java: the agent jar must be at `agentJar` first. If it is not, download it with the curl line from
+`/otel-instrument`'s summary (ask first: it is a download into the user's project) or set
+`OTEL_TEST_JAVA_AGENT` to a copy elsewhere. A missing agent fails the test, it never skips it.
 
 - **It passes:** go to Step 5.
 - **It fails on the request's span name**, and the spans that arrived include the right one under
@@ -247,4 +278,10 @@ Say these when they apply:
   takes about as long as a build. The test imports `go.opentelemetry.io/proto/otlp` and
   `google.golang.org/grpc` itself, so the next `go mod tidy` moves those two from the `// indirect`
   block to the direct one; nothing else in `go.mod` changes.
+- Java: the test runs with the build's other tests and starts the service in a JVM of its own, so a
+  run takes about as long as the service's start-up under the agent. In CI, download the agent
+  before the test step (the same curl line), or set `OTEL_TEST_JAVA_AGENT`. If the project keeps
+  the agent jar out of git, the test still names where it is expected. JUnit's own classes and the
+  other test-scope libraries are on the service's classpath during the test; the test's own
+  classes and resources are not.
 - After `/otel-enrich` adds or removes telemetry, re-run `/otel-test --force` so the test follows.
