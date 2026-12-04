@@ -18,8 +18,16 @@
 #     and the counter. The test builds the service and receives OTLP/gRPC itself. Broken four ways:
 #     the counter removed, one span removed, the InitOtel call removed, the otelhttp wrapper
 #     removed (#321).
+#   - Java: tests/enrich/java-app as a Maven build (tests/telemetry-test/java/pom.xml), enriched
+#     with three @WithSpan spans and the counter, run under the pinned agent. Broken three ways:
+#     the counter removed, one span removed, the agent jar missing. The same service as a Gradle
+#     build (build.gradle, a pinned Gradle), and a Spring Boot app whose JUnit comes from
+#     spring-boot-starter-test and whose test resources would move its route if they reached the
+#     service (#321).
 # The rendered files must equal the goldens in tests/snapshots/telemetry-test/. No Docker.
-# Needs Node 18+, Python 3.9+ with venv, Go 1.26+, and network for npm, pip and the Go proxy.
+# Needs Node 18+, Python 3.9+ with venv, Go 1.26+, JDK 17+ with Maven, and network for npm, pip,
+# the Go proxy, Maven Central and the agent's release. OTEL_AS_CODE_SKIP_GRADLE=1 skips the
+# Gradle download (reported as not checked).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SRC=$PWD
@@ -264,6 +272,98 @@ grep -qF 'metric "http.server.request.duration"' "$WORK/run.log" \
   && ok "go: ... and so is the request's duration metric the dashboards read" || { bad "go: the duration metric was not named"; tail -20 "$WORK/run.log"; }
 restore_go
 passes "go: restored, it passes again" "${GO_TEST[@]}"
+
+# ---------------------------------------------------------------- Java (#321)
+JAVA_AGENT_VERSION=$(sed -n 's/^OTEL_JAVA_AGENT_VERSION = //p' "$SRC/agents/instrumentation-gen.md")
+JAVA_API_VERSION=$(sed -n 's/^JAVA_API_VERSION = "\(.*\)"$/\1/p' "$SRC/scripts/enrich.py")
+[ -n "$JAVA_AGENT_VERSION" ] && [ -n "$JAVA_API_VERSION" ] || { bad "java: no agent or API version pin found"; exit 1; }
+mkdir -p "$WORK/jagent"
+curl -fsSLo "$WORK/jagent/opentelemetry-javaagent.jar" \
+  "https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v${JAVA_AGENT_VERSION}/opentelemetry-javaagent.jar"
+# java_project <dir> <build file...>: tests/enrich/java-app in the standard layout, with the agent
+# where the spec's default agentJar puts it and the build files' versions filled in.
+java_project() {
+  local dir="$1"; shift
+  mkdir -p "$dir/src/main/java"
+  cp -R "$SRC/tests/enrich/java-app/shop" "$dir/src/main/java/"
+  cp "$WORK/jagent/opentelemetry-javaagent.jar" "$dir/"
+  local f
+  for f in "$@"; do
+    sed -e "s/@AGENT_VERSION@/$JAVA_AGENT_VERSION/" -e "s/@API_VERSION@/$JAVA_API_VERSION/" \
+      "$SRC/tests/telemetry-test/java/$f" > "$dir/$f"
+  done
+}
+java_enrich() {
+  local jo=src/main/java/shop/Orders.java
+  enrich span --root . --file $jo --function checkout --span-name orders.checkout --tracer-name enrich-java-orders >/dev/null
+  enrich span --root . --file $jo --function loadLines --span-name orders.loadLines --tracer-name enrich-java-orders >/dev/null
+  enrich span --root . --file $jo --function Pricing.total --span-name orders.total --tracer-name enrich-java-orders >/dev/null
+  metric --root . --file $jo --function checkout --at "$(ln_of $jo 'return Map.of("cartId"')" --where before \
+    --name com.example.checkout.order_placed --meter-name enrich-java-orders >/dev/null
+}
+JT=src/test/java/shop/OtelTelemetryTest.java
+
+java_project "$WORK/java" pom.xml
+cd "$WORK/java"
+java_enrich
+render --root . --spec "$SRC/tests/telemetry-test/java.spec.json" >/dev/null
+cmp -s $JT "$SRC/tests/snapshots/telemetry-test/OtelTelemetryTest.java" \
+  && ok "java: the rendered test equals the golden, in src/test/java under the main class's package" \
+  || bad "java: the rendered test differs from the golden (or is not at $JT)"
+MVN_TEST=(mvn -B -q test -Dtest=OtelTelemetryTest)
+passes "java (Maven): the generated test passes on the enriched service under the agent" "${MVN_TEST[@]}"
+cp src/main/java/shop/Orders.java "$WORK/Orders.keep"
+enrich remove --root . --id metric-com-example-checkout-order-placed >/dev/null
+fails_with "java: the counter removed: the test fails and names it" 'metric "com.example.checkout.order_placed"' 'span "' "${MVN_TEST[@]}"
+cp "$WORK/Orders.keep" src/main/java/shop/Orders.java
+enrich remove --root . --id orders-loadlines >/dev/null
+fails_with "java: one @WithSpan removed: the test fails and names that span only" 'span "orders.loadLines"' 'span "orders.checkout"' "${MVN_TEST[@]}"
+cp "$WORK/Orders.keep" src/main/java/shop/Orders.java
+mv opentelemetry-javaagent.jar "$WORK/jagent/moved.jar"
+fails_with "java: the agent jar missing: the test fails and says where to put it" \
+  "/java/opentelemetry-javaagent.jar. Download it there" - "${MVN_TEST[@]}"
+passes "java: OTEL_TEST_JAVA_AGENT points the test at an agent elsewhere" \
+  env OTEL_TEST_JAVA_AGENT="$WORK/jagent/moved.jar" "${MVN_TEST[@]}"
+mv "$WORK/jagent/moved.jar" opentelemetry-javaagent.jar
+passes "java: restored, it passes again" "${MVN_TEST[@]}"
+
+# The same service as a Gradle build: Gradle's test worker hands the test its classpath differently.
+if [ "${OTEL_AS_CODE_SKIP_GRADLE:-}" = 1 ]; then
+  echo "NOT CHECKED: java (Gradle): OTEL_AS_CODE_SKIP_GRADLE=1"
+else
+  GRADLE_VERSION=9.9.3
+  GRADLE_SHA256=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b
+  curl -fsSLo "$WORK/gradle.zip" "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip"
+  python3 -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' \
+    "$WORK/gradle.zip" "$GRADLE_SHA256" || { bad "java (Gradle): the download's SHA-256 is not the pinned one"; exit 1; }
+  (cd "$WORK" && unzip -q gradle.zip)
+  java_project "$WORK/java-gradle" build.gradle
+  cd "$WORK/java-gradle"
+  java_enrich
+  render --root . --spec "$SRC/tests/telemetry-test/java.spec.json" >/dev/null
+  GRADLE_TEST=("$WORK/gradle-$GRADLE_VERSION/bin/gradle" -q --no-daemon test --tests OtelTelemetryTest)
+  passes "java (Gradle): the generated test passes" "${GRADLE_TEST[@]}"
+  enrich remove --root . --id metric-com-example-checkout-order-placed >/dev/null
+  fails_with "java (Gradle): the counter removed: the test fails and names it" \
+    'metric "com.example.checkout.order_placed"' 'span "' "${GRADLE_TEST[@]}"
+fi
+
+# Spring Boot, JUnit through spring-boot-starter-test, a POST with a JSON body and a test resource
+# that would break the route if it reached the service.
+mkdir -p "$WORK/spring/src/main/java/com/example/shop" "$WORK/spring/src/test/resources"
+cp "$SRC/tests/telemetry-test/spring/pom.xml" "$WORK/spring/"
+cp "$SRC/tests/telemetry-test/spring/ShopApplication.java" "$WORK/spring/src/main/java/com/example/shop/"
+cp "$SRC/tests/telemetry-test/spring/test-application.properties" "$WORK/spring/src/test/resources/application.properties"
+cp "$WORK/jagent/opentelemetry-javaagent.jar" "$WORK/spring/"
+cd "$WORK/spring"
+render --root . --spec "$SRC/tests/telemetry-test/spring.spec.json" >/dev/null
+passes "java (Spring Boot): the generated test passes; the test's own resources stay off the service's classpath" \
+  mvn -B -q test
+python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); del s["env"]; json.dump(s, open(sys.argv[2], "w"))' \
+  "$SRC/tests/telemetry-test/spring.spec.json" "$WORK/spring-no-env.json"
+render --root . --spec "$WORK/spring-no-env.json" --force >/dev/null
+fails_with "java (Spring Boot): without the spec's env the service answers 500 and the test says the request failed" \
+  "POST /orders/42 answered 500, expected 200" "Missing telemetry" mvn -B -q test
 cd "$SRC"
 
 [ "$failed" -eq 0 ] && echo "TELEMETRY TEST E2E PASS: the generated tests pass when instrumented and fail, naming the gap, when not"

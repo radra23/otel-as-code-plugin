@@ -83,6 +83,39 @@ out=$(enrich handwritten --root "$GA")
 check "go: a hand-written Tracer and Meter are reported, under any import name" \
   '[ "$out" = "$(printf "hand.go:7  tracer hand-made\nhand.go:10  meter hand-meter")" ]'
 
+# Java (#321): getMeter( / getTracer( and the builder form; enrichment blocks (whose metric field
+# calls GlobalOpenTelemetry.getMeter) and the generated test skipped; a file under src/test is the
+# build's test code, not reported.
+JA="$TMPD/javaapp"
+mkdir -p "$JA/src/main/java" "$JA/src/test/java/shop"
+cp -R tests/enrich/java-app/shop "$JA/src/main/java/"
+cp tests/snapshots/telemetry-test/OtelTelemetryTest.java "$JA/src/test/java/shop/"
+JO=src/main/java/shop/Orders.java
+if command -v java >/dev/null 2>&1; then
+  enrich metric --root "$JA" --file $JO --context tests/enrich/context.json --function checkout \
+    --at "$(grep -n -F 'return Map.of("cartId"' "$JA/$JO" | head -1 | cut -d: -f1)" --where before \
+    --name com.example.checkout.order_placed --meter-name m >/dev/null
+  check "java: the enrichment's own getMeter field is in a block (and so not reported below)" 'grep -qF "GlobalOpenTelemetry.getMeter(\"m\")" "$JA/$JO"'
+else
+  echo "NOT CHECKED: java: no JDK, so the enrichment block is not made (enrich.py parses Java with it)"
+fi
+cat > "$JA/src/main/java/shop/Hand.java" <<'JAVA'
+package shop;
+
+import io.opentelemetry.api.GlobalOpenTelemetry;
+
+class Hand {
+  static final Object TRACER = GlobalOpenTelemetry.getTracer("hand-made");
+  // static final Object OLD = GlobalOpenTelemetry.getMeter("retired");
+  static final Object METER = GlobalOpenTelemetry.get().meterBuilder("hand-meter").build();
+  static final Object NAMELESS = GlobalOpenTelemetry.getMeter(Hand.class.getName());
+}
+JAVA
+printf 'package shop;\n\nclass HandTest {\n  Object t = io.opentelemetry.api.GlobalOpenTelemetry.getTracer("in-a-test");\n}\n' > "$JA/src/test/java/shop/HandTest.java"
+out=$(enrich handwritten --root "$JA")
+check "java: a hand-written getTracer, meterBuilder and nameless getMeter are reported; blocks, comments and src/test are not" \
+  '[ "$out" = "$(printf "src/main/java/shop/Hand.java:6  tracer hand-made\nsrc/main/java/shop/Hand.java:8  meter hand-meter\nsrc/main/java/shop/Hand.java:9  meter")" ]'
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

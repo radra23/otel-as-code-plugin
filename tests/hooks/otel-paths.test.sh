@@ -34,11 +34,12 @@ check "bootstrap globs include opentelemetry.rb"      'has opentelemetry.rb'
 check "bootstrap globs EXCLUDE otel.test.cjs" '! has otel.test.cjs'
 check "bootstrap globs EXCLUDE test_otel.py"  '! has test_otel.py'
 check "bootstrap globs EXCLUDE otel_test.go"  '! has otel_test.go'
+check "bootstrap globs EXCLUDE OtelTelemetryTest.java"  '! has OtelTelemetryTest.java'
 check "test globs are exactly the two telemetry-test names" \
-  '[ "$(otel_test_globs | tr "\n" " ")" = "otel.test.cjs test_otel.py otel_test.go " ]'
+  '[ "$(otel_test_globs | tr "\n" " ")" = "otel.test.cjs test_otel.py otel_test.go OtelTelemetryTest.java " ]'
 
 # --- otel_all_generated_globs is the UNION (read-only reporting set) ---
-check "all-generated globs include the telemetry-test names" 'has_all otel.test.cjs && has_all test_otel.py && has_all otel_test.go'
+check "all-generated globs include the telemetry-test names" 'has_all otel.test.cjs && has_all test_otel.py && has_all otel_test.go && has_all OtelTelemetryTest.java'
 check "all-generated globs include otelcol-agent.yaml"   'has_all otelcol-agent.yaml'
 check "all-generated globs include otelcol-gateway.yaml" 'has_all otelcol-gateway.yaml'
 check "all-generated globs include otel-local.compose.yaml" 'has_all otel-local.compose.yaml'

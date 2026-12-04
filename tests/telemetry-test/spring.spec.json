@@ -1,0 +1,17 @@
+{
+  "language": "java",
+  "serviceRoot": ".",
+  "serviceName": "shop",
+  "mainClass": "com.example.shop.ShopApplication",
+  "portEnv": "SERVER_PORT",
+  "env": {
+    "SHOP_SECRET": "test-only"
+  },
+  "request": {
+    "method": "POST",
+    "path": "/orders/42",
+    "json": {"qty": 2},
+    "expectStatus": 200
+  },
+  "serverSpan": "POST /orders/{id}"
+}
