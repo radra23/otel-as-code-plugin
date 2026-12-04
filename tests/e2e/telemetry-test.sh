@@ -341,10 +341,12 @@ else
   cd "$WORK/java-gradle"
   java_enrich
   render --root . --spec "$SRC/tests/telemetry-test/java.spec.json" >/dev/null
-  # Gradle prints a failed test's message only in its report, so the run prints the result XML too.
+  # Gradle prints a failed test's message only in its report, so the run prints the result XML too
+  # (unescaped: the message's quotes are &quot; there).
   gradle_test() {
     "$WORK/gradle-$GRADLE_VERSION/bin/gradle" -q --no-daemon test --tests OtelTelemetryTest && return 0
-    cat build/test-results/test/TEST-*.xml 2>/dev/null; return 1
+    python3 -c 'import html, sys; [print(html.unescape(open(f).read())) for f in sys.argv[1:]]' build/test-results/test/TEST-*.xml
+    return 1
   }
   GRADLE_TEST=(gradle_test)
   passes "java (Gradle): the generated test passes" "${GRADLE_TEST[@]}"
